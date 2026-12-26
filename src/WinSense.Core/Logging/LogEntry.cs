@@ -15,6 +15,9 @@ public sealed partial record LogEntry(DateTime Time, LogLevel Level, string Mess
 {
     const string Full = "yyyy-MM-dd HH:mm:ss";
 
+    /// <summary>When it last happened.</summary>
+    public DateTime LastOrTime => Count > 1 ? LastTime : Time;
+
     public string Format()
     {
         string line = $"{Time.ToString(Full, CultureInfo.InvariantCulture)}  {Level,-7}  {Message}";
