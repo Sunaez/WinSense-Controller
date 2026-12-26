@@ -210,6 +210,9 @@ function Show-Status {
         if ($p) {
             $hours = ((Get-Date) - $p.StartTime).TotalHours
             Say ('Service: running for {0:N1} hours, {1:N1} seconds of processor time, {2:N0} MB of memory' -f $hours, $p.CPU, ($p.PrivateMemorySize64 / 1MB))
+            if ($hours -gt 0) { Say ('Average processor use: {0:N3}% of one core' -f ($p.CPU / ($hours * 36))) }
+            $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
+            if ($boot) { Say ('Started {0:N0} seconds after Windows did (only meaningful straight after a Restart)' -f ($p.StartTime - $boot).TotalSeconds) }
         }
     }
     if (Test-Path $log) {

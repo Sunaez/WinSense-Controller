@@ -158,7 +158,7 @@ sealed class FakeSource : IPadSource
     public ConcurrentDictionary<string, FakePad> Pads { get; } = new();
     /// <summary>When set, opening fails with this instead.</summary>
     public volatile Exception? Refuse;
-    public int Opens;
+    public int Opens, Scans;
 
     public FakePad Add(bool bluetooth = false)
     {
@@ -173,7 +173,11 @@ sealed class FakeSource : IPadSource
         pad.Dispose();
     }
 
-    public List<string> FindPads() => [.. Pads.Keys];
+    public List<string> FindPads()
+    {
+        Interlocked.Increment(ref Scans);
+        return [.. Pads.Keys];
+    }
 
     public OpenPad? Open(string path)
     {

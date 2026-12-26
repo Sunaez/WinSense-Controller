@@ -25,6 +25,7 @@ sealed class ControllerSession : IDisposable
 {
     readonly SessionServices services;
     readonly string path;
+    readonly Action ended;
     readonly ManualResetEvent stop = new(false);
     readonly Thread thread;
     readonly Lock gate = new();
@@ -43,12 +44,13 @@ sealed class ControllerSession : IDisposable
     /// <summary>For <see cref="SessionState.Blocked"/>: see <see cref="PadBlockedException.AccessDenied"/>.</summary>
     public bool AccessDenied { get; private set; }
 
-    public ControllerSession(int id, string path, PadOptions options, SessionServices services)
+    public ControllerSession(int id, string path, PadOptions options, SessionServices services, Action ended)
     {
         Id = id;
         this.path = path;
         this.options = options;
         this.services = services;
+        this.ended = ended;
         thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = $"Controller {id}" };
         thread.Start();
     }
@@ -141,6 +143,7 @@ sealed class ControllerSession : IDisposable
             end = SessionState.Failed;
         }
         state = end;
+        ended();
     }
 
     SessionState Work()

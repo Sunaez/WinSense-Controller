@@ -13,7 +13,7 @@ namespace WinSense.Service.Controllers;
 /// </summary>
 sealed class ViGEmBus : IVirtualBus
 {
-    static readonly Guid Interface = new("96E42B22-F5E9-42F8-B043-ED0F932F014F");
+    public static readonly Guid Interface = new("96E42B22-F5E9-42F8-B043-ED0F932F014F");
 
     public bool IsInstalled => Native.FindDevices(Interface).Count > 0;
 
@@ -84,7 +84,7 @@ sealed class ViGEmController : IVirtualController
     public bool TryReadRumble(out byte big, out byte small)
     {
         big = small = 0;
-        if (rumble.Finish(0) < 0)
+        if (rumble.FinishSignalled() < 0)
         {
             RumbleAvailable = false;
             return false;

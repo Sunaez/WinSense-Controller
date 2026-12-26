@@ -36,8 +36,7 @@ sealed unsafe class IoSlot : IDisposable
     void Prepare()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        Cancel();
-        Done.Reset();
+        Cancel(); // the event is always reset by whatever ended the last operation
         *overlapped = default;
         overlapped->EventHandle = Done.SafeWaitHandle.DangerousGetHandle();
     }
@@ -45,7 +44,9 @@ sealed unsafe class IoSlot : IDisposable
     bool Started(bool ok)
     {
         Error = ok ? 0 : Marshal.GetLastPInvokeError();
-        return Pending = ok || Error == Native.ErrorIoPending;
+        Pending = ok || Error == Native.ErrorIoPending;
+        if (!Pending) Done.Reset(); // a failed start must not look like a finished operation
+        return Pending;
     }
 
     public bool Read()
@@ -74,7 +75,13 @@ sealed unsafe class IoSlot : IDisposable
     public int Finish(int timeoutMs)
     {
         if (!Pending) return Failed;
-        if (!Done.WaitOne(timeoutMs)) return StillPending;
+        return Done.WaitOne(timeoutMs) ? FinishSignalled() : StillPending;
+    }
+
+    /// <summary>The same, for when a wait has already returned <see cref="Done"/>. Saves asking Windows twice for every report.</summary>
+    public int FinishSignalled()
+    {
+        if (!Pending) return Failed;
         bool ok = Native.GetOverlappedResult(handle, overlapped, out int count, false);
         Error = ok ? 0 : Marshal.GetLastPInvokeError();
         Pending = false;

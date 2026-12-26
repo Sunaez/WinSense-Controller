@@ -138,7 +138,7 @@ sealed class PadPump : IDisposable
                     OnCommand(now);
                     break;
                 case 3:
-                    OnWritten(write.Finish(0) >= 0);
+                    OnWritten(write.FinishSignalled() >= 0);
                     break;
                 case 4:
                     if (xbox.TryReadRumble(out byte big, out byte small))
@@ -177,7 +177,7 @@ sealed class PadPump : IDisposable
 
     bool OnInput(long now)
     {
-        int count = read.Finish(0);
+        int count = read.FinishSignalled();
         if (count < 0) return false; // controller switched off or unplugged
         read.Buffer[..count].CopyTo(report);
         if (!read.Read()) return false;

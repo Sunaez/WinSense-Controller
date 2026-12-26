@@ -11,9 +11,9 @@ namespace WinSense.Service.Controllers;
 /// </summary>
 sealed class ControllerManager
 {
-    const int RetryMs = 1000, LogAgainMs = 60_000, ScansPerDriverCheck = 10;
+    const int RetryMs = 1000, QuietMs = 30_000, LogAgainMs = 60_000, NameBlockerAgainMs = 10_000;
 
-    sealed record Failure(SessionState State, string Message, string? BlockedBy, long LoggedAt);
+    sealed record Failure(SessionState State, string Message, string? BlockedBy, long LoggedAt, long NamedAt);
 
     readonly SessionServices services;
     readonly Func<bool, string?> findBlocker;
@@ -33,11 +33,18 @@ sealed class ControllerManager
     readonly Dictionary<string, Failure> failures = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> ignored = new(StringComparer.OrdinalIgnoreCase);
     bool driverInstalled = true;
-    int scansSinceDriverCheck = ScansPerDriverCheck; // only used by the manager thread
+    readonly AutoResetEvent sessionEnded = new(false);
+    readonly int eagerMs;
+    long eagerUntil; // guarded by gate
+
+    /// <summary>True once Windows tells us about new devices, which makes constant looking unnecessary.</summary>
+    public volatile bool ArrivalsReported;
 
     /// <param name="findBlocker">Names the program likely to be blocking the controller. The argument is true for "access denied".</param>
-    public ControllerManager(SessionServices services, Func<bool, string?> findBlocker, Settings settings, bool offUntilRestart)
+    public ControllerManager(SessionServices services, Func<bool, string?> findBlocker, Settings settings, bool offUntilRestart, int eagerMs = 120_000)
     {
+        this.eagerMs = eagerMs;
+        eagerUntil = Environment.TickCount64 + eagerMs;
         this.services = services;
         this.findBlocker = findBlocker;
         this.settings = settings;
@@ -63,7 +70,11 @@ sealed class ControllerManager
     /// <summary>Closes and reopens every connection.</summary>
     public void Reconnect()
     {
-        lock (gate) reconnect = true;
+        lock (gate)
+        {
+            reconnect = true;
+            eagerUntil = Environment.TickCount64 + eagerMs;
+        }
         wake.Set();
     }
 
@@ -154,10 +165,18 @@ sealed class ControllerManager
 
     void Watch()
     {
-        WaitHandle[] waits = [stop, wake];
+        WaitHandle[] waits = [stop, wake, sessionEnded];
         int timeout = RetryMs;
-        while (WaitHandle.WaitAny(waits, timeout) != 0) // the timeout retries anything that failed
+        while (true)
         {
+            int which = WaitHandle.WaitAny(waits, timeout); // the timeout retries anything that failed
+            if (which == 0) break;
+            if (which == 2)
+            {
+                // Tidy up and try again in a second, not at once, or a failing controller would keep the processor busy.
+                timeout = RetryMs;
+                continue;
+            }
             List<TaskCompletionSource> settled;
             bool on, again;
             lock (gate)
@@ -173,9 +192,20 @@ sealed class ControllerManager
             catch (Exception e) { services.Log.Error("Problem while looking for controllers: " + e.Message); }
 
             foreach (TaskCompletionSource done in settled) done.SetResult();
-            timeout = on ? RetryMs : Timeout.Infinite;
+            timeout = on ? NextScan() : Timeout.Infinite;
         }
         StopAll();
+    }
+
+    // Looking costs power, so only look every second while something may be missed or needs another try.
+    int NextScan()
+    {
+        lock (gate)
+        {
+            bool eager = !ArrivalsReported || Environment.TickCount64 < eagerUntil
+                || failures.Count > 0 || sessions.Values.Any(s => s.State != SessionState.Working);
+            return eager ? RetryMs : QuietMs;
+        }
     }
 
     void StopAll()
@@ -213,17 +243,14 @@ sealed class ControllerManager
                 if (sessions.Count >= Protocol.MaxControllers) break;
                 if (sessions.ContainsKey(path) || ignored.Contains(path)) continue;
                 int id = Enumerable.Range(1, Protocol.MaxControllers).First(n => sessions.Values.All(s => s.Id != n));
-                sessions[path] = new ControllerSession(id, path, options, services);
+                sessions[path] = new ControllerSession(id, path, options, services, () => sessionEnded.Set());
             }
         }
     }
 
     void CheckDriver()
     {
-        if (sessions.Count > 0) return;
-        if (driverInstalled && ++scansSinceDriverCheck < ScansPerDriverCheck) return;
-        scansSinceDriverCheck = 0;
-        SetDriverInstalled(services.Bus.IsInstalled);
+        if (sessions.Count == 0) SetDriverInstalled(services.Bus.IsInstalled);
     }
 
     void SetDriverInstalled(bool value)
@@ -240,9 +267,13 @@ sealed class ControllerManager
         switch (session.State)
         {
             case SessionState.Blocked:
-                string? by = findBlocker(session.AccessDenied);
+                // Naming it means listing every running program, so don't do that on every try.
+                long now = Environment.TickCount64;
+                Failure? before = failures.GetValueOrDefault(path);
+                bool known = before is { State: SessionState.Blocked } && before.Message == session.Problem && now - before.NamedAt < NameBlockerAgainMs;
+                string? by = known ? before!.BlockedBy : findBlocker(session.AccessDenied);
                 string hint = by is null ? "Another program may be holding it." : $"It is probably being blocked by {by}.";
-                failure = Record(path, session, by, $"{session.Problem} {hint}");
+                failure = Record(path, session, by, $"{session.Problem} {hint}") with { NamedAt = known ? before!.NamedAt : now };
                 break;
             case SessionState.Failed:
                 failure = Record(path, session, null, "Problem: " + session.Problem);
@@ -269,6 +300,6 @@ sealed class ControllerManager
         bool same = before is not null && before.State == session.State && before.Message == session.Problem && before.BlockedBy == by;
         if (same && now - before!.LoggedAt < LogAgainMs) return before;
         services.Log.Warning(message);
-        return new Failure(session.State, session.Problem!, by, now);
+        return new Failure(session.State, session.Problem!, by, now, now);
     }
 }

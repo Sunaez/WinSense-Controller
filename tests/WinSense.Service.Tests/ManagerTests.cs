@@ -205,4 +205,39 @@ public sealed class ManagerTests : IDisposable
         Assert.NotEmpty(log.Lines);
         Assert.DoesNotContain(log.Lines, l => l.Contains("pipe") || l.Contains("\\\\"));
     }
+
+    [Theory]
+    [InlineData(true), InlineData(false)]
+    public void It_rests_when_windows_reports_arrivals_and_still_reacts_and_retries(bool reported)
+    {
+        int named = 0;
+        var quiet = new ControllerManager(new SessionServices(source, bus, log, _ => false), _ => { named++; return null; }, new Settings(), false, eagerMs: 0)
+            { ArrivalsReported = reported };
+        manager.Stop(5000);
+        quiet.Start();
+        try
+        {
+            Thread.Sleep(300);
+            int before = source.Scans;
+            Thread.Sleep(3300);
+            Assert.InRange(source.Scans - before, reported ? 0 : 2, reported ? 0 : 4);
+            if (!reported) return;
+
+            source.Refuse = new PadBlockedException("No.", accessDenied: false);
+            FakePad pad = source.Add();
+            quiet.Wake(); // what an arrival does
+            Assert.True(SpinWait.SpinUntil(() => source.Opens >= 3, 5000), "It didn't keep retrying.");
+            Assert.Equal(1, named);
+            Assert.InRange(source.Opens, 3, 4); // once a second, not in a tight loop
+            source.Refuse = null;
+            bus.Next();
+            source.Remove(pad); // no arrival is reported for this
+            Assert.True(SpinWait.SpinUntil(() => quiet.GetStatus() is { State: ServiceState.Waiting }, 3000));
+            Thread.Sleep(2500);
+            before = source.Scans;
+            Thread.Sleep(2500);
+            Assert.Equal(before, source.Scans); // and it rests again
+        }
+        finally { Assert.True(quiet.Stop(5000)); }
+    }
 }

@@ -8,6 +8,9 @@
     <AssemblyTitle>WinSenseController service</AssemblyTitle>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <!-- Compiled ahead of time when published, so it starts sooner and does less work at boot. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>false</TieredPGO>
     <EventSourceSupport>false</EventSourceSupport>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>

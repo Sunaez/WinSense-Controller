@@ -32,7 +32,7 @@ sealed class ServiceHost : IPipeHandler
     volatile bool offUntilRestart;
 
     Native.NotifyCallback? deviceChanged; // kept in a field so it is never garbage collected
-    nint notification;
+    readonly List<nint> notifications = [];
     int lockRechecks;
 
     /// <param name="dataFolder">An existing folder for settings and logs. The real service uses <see cref="DataFolder"/>.</param>
@@ -68,17 +68,18 @@ sealed class ServiceHost : IPipeHandler
         });
         startupProblems.ForEach(log.Warning);
 
-        manager.Locked = WindowsSessions.IsLocked();
+        // Controllers first. Until we know better the PC counts as locked, which is the safe standard layout.
         WatchDevices();
         manager.Start();
+        manager.Locked = WindowsSessions.IsLocked();
         pipe.Start();
     }
 
     public void Stop()
     {
         lockTimer.Dispose();
-        if (notification != 0) Native.CM_Unregister_Notification(notification);
-        notification = 0;
+        foreach (nint n in notifications) Native.CM_Unregister_Notification(n);
+        notifications.Clear();
         if (!manager.Stop(10_000)) log.Error("The controllers didn't close in time.");
         pipe.Stop();
         log.Info("Service stopped.");
@@ -88,16 +89,24 @@ sealed class ServiceHost : IPipeHandler
     // Windows tells us the instant a controller connects, so we reach it before other programs do.
     void WatchDevices()
     {
-        var filter = new Native.NotifyFilter { Size = Marshal.SizeOf<Native.NotifyFilter>(), ClassGuid = pads.InterfaceGuid };
         deviceChanged = (_, _, _, _, _) =>
         {
             manager.Wake();
             return 0;
         };
-        int error = Native.CM_Register_Notification(ref filter, 0, Marshal.GetFunctionPointerForDelegate(deviceChanged), out notification);
-        if (error == 0) return;
-        notification = 0;
-        log.Warning($"Windows won't tell us when a controller connects (error {error}), so it may take a second longer.");
+        // The driver too, so a controller works the moment the driver is ready at boot.
+        int error = Register(pads.InterfaceGuid);
+        if (error == 0) error = Register(ViGEmBus.Interface);
+        manager.ArrivalsReported = error == 0;
+        if (error != 0) log.Warning($"Windows won't tell us when a controller connects (error {error}), so it may take a second longer.");
+    }
+
+    int Register(Guid device)
+    {
+        var filter = new Native.NotifyFilter { Size = Marshal.SizeOf<Native.NotifyFilter>(), ClassGuid = device };
+        int error = Native.CM_Register_Notification(ref filter, 0, Marshal.GetFunctionPointerForDelegate(deviceChanged!), out nint notification);
+        if (error == 0) notifications.Add(notification);
+        return error;
     }
 
     /// <summary>Waking from sleep or hibernate, or a Fast Startup boot.</summary>
