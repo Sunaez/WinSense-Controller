@@ -1,0 +1,278 @@
+using WinSense.Core.Config;
+using WinSense.Core.Input;
+using WinSense.Core.Ipc;
+using WinSense.Core.Output;
+
+namespace WinSense.Service.Controllers;
+
+/// <summary>
+/// Keeps one session running for every DualSense present. All starting and stopping happens on its own thread;
+/// everything else only leaves a request and wakes that thread.
+/// </summary>
+sealed class ControllerManager
+{
+    const int RetryMs = 1000, LogAgainMs = 60_000, ScansPerDriverCheck = 10;
+
+    sealed record Failure(SessionState State, string Message, string? BlockedBy, long LoggedAt);
+
+    readonly SessionServices services;
+    readonly Func<bool, string?> findBlocker;
+    readonly ManualResetEvent stop = new(false);
+    readonly AutoResetEvent wake = new(true);
+    readonly Lock gate = new();
+    Thread? thread;
+
+    // Requests, guarded by gate.
+    Settings settings;
+    PadOptions options = PadOptions.Default;
+    bool offUntilRestart, locked = true, reconnect;
+    List<TaskCompletionSource> waiting = [];
+
+    // Changed only by the manager thread, and only while holding the gate, so others may read them under it.
+    readonly Dictionary<string, ControllerSession> sessions = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, Failure> failures = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> ignored = new(StringComparer.OrdinalIgnoreCase);
+    bool driverInstalled = true;
+    int scansSinceDriverCheck = ScansPerDriverCheck; // only used by the manager thread
+
+    /// <param name="findBlocker">Names the program likely to be blocking the controller. The argument is true for "access denied".</param>
+    public ControllerManager(SessionServices services, Func<bool, string?> findBlocker, Settings settings, bool offUntilRestart)
+    {
+        this.services = services;
+        this.findBlocker = findBlocker;
+        this.settings = settings;
+        this.offUntilRestart = offUntilRestart;
+        UpdateOptions();
+    }
+
+    public void Start()
+    {
+        thread = new Thread(Watch) { IsBackground = true, Name = "Controller manager" };
+        thread.Start();
+    }
+
+    public bool Stop(int timeoutMs)
+    {
+        stop.Set();
+        return thread?.Join(timeoutMs) ?? true;
+    }
+
+    /// <summary>Look for controllers now, because one may just have arrived.</summary>
+    public void Wake() => wake.Set();
+
+    /// <summary>Closes and reopens every connection.</summary>
+    public void Reconnect()
+    {
+        lock (gate) reconnect = true;
+        wake.Set();
+    }
+
+    public void SetSettings(Settings value)
+    {
+        lock (gate)
+        {
+            settings = value;
+            UpdateOptions();
+        }
+        wake.Set();
+    }
+
+    public void SetOffUntilRestart(bool value)
+    {
+        lock (gate) offUntilRestart = value;
+        wake.Set();
+    }
+
+    /// <summary>True before sign-in and while the PC is locked.</summary>
+    public bool Locked
+    {
+        get { lock (gate) return locked; }
+        set
+        {
+            lock (gate)
+            {
+                if (locked == value) return;
+                locked = value;
+                UpdateOptions();
+            }
+        }
+    }
+
+    /// <summary>Completes once every request made so far has taken effect.</summary>
+    public Task SettleAsync()
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (gate) waiting.Add(done);
+        wake.Set();
+        return done.Task;
+    }
+
+    public bool TestRumble(int id) => Find(id)?.TestRumble() ?? false;
+
+    public bool TryGetLive(int id, out DualSenseState live)
+    {
+        live = default;
+        return Find(id)?.TryGetLive(out live) ?? false;
+    }
+
+    /// <summary>Fills in everything about the controllers. The caller adds the rest.</summary>
+    public StatusReport GetStatus()
+    {
+        lock (gate)
+        {
+            ControllerStatus[] working = [.. sessions.Values.Select(s => s.GetStatus()).OfType<ControllerStatus>().OrderBy(s => s.Id)];
+            // A session that is retrying keeps its last failure, so the status doesn't flicker.
+            Failure? blocked = failures.Values.FirstOrDefault(f => f.State == SessionState.Blocked);
+            Failure? failed = failures.Values.FirstOrDefault(f => f.State == SessionState.Failed);
+            ServiceState state = StatusLogic.Decide(IsOn, driverInstalled, working.Length > 0, blocked is not null, failed is not null);
+            return new StatusReport
+            {
+                State = state,
+                OffUntilRestart = state == ServiceState.Off && settings.Enabled && offUntilRestart,
+                BlockedBy = state == ServiceState.Blocked ? blocked?.BlockedBy : null,
+                Problem = state switch
+                {
+                    ServiceState.Blocked => blocked?.Message,
+                    ServiceState.Problem => failed?.Message,
+                    _ => null,
+                },
+                Controllers = working,
+            };
+        }
+    }
+
+    bool IsOn => settings.Enabled && !offUntilRestart;
+
+    ControllerSession? Find(int id)
+    {
+        lock (gate) return sessions.Values.FirstOrDefault(s => s.Id == id);
+    }
+
+    // Call while holding the gate.
+    void UpdateOptions()
+    {
+        InputProfile profile = locked && settings.StandardLayoutWhenLocked ? InputProfile.Standard : new InputProfile(settings);
+        options = new PadOptions(profile, settings.RumbleStrength, settings.LightBar, settings.BluetoothIdleMinutes);
+        foreach (ControllerSession s in sessions.Values) s.SetOptions(options);
+    }
+
+    void Watch()
+    {
+        WaitHandle[] waits = [stop, wake];
+        int timeout = RetryMs;
+        while (WaitHandle.WaitAny(waits, timeout) != 0) // the timeout retries anything that failed
+        {
+            List<TaskCompletionSource> settled;
+            bool on, again;
+            lock (gate)
+            {
+                (settled, waiting) = (waiting, []);
+                (on, again, reconnect) = (IsOn, reconnect, false);
+            }
+            try
+            {
+                if (!on || again) StopAll();
+                if (on) Scan();
+            }
+            catch (Exception e) { services.Log.Error("Problem while looking for controllers: " + e.Message); }
+
+            foreach (TaskCompletionSource done in settled) done.SetResult();
+            timeout = on ? RetryMs : Timeout.Infinite;
+        }
+        StopAll();
+    }
+
+    void StopAll()
+    {
+        foreach (ControllerSession s in sessions.Values) s.SignalStop();
+        foreach (ControllerSession s in sessions.Values)
+            if (!s.Stop()) services.Log.Error("A controller connection didn't close in time.");
+        lock (gate)
+        {
+            foreach (ControllerSession s in sessions.Values) s.Dispose();
+            sessions.Clear();
+            failures.Clear();
+            ignored.Clear();
+        }
+    }
+
+    void Scan()
+    {
+        foreach (var (path, session) in sessions.ToArray())
+        {
+            if (session.State == SessionState.Working) lock (gate) failures.Remove(path);
+            if (session.Finished) Remove(path, session);
+        }
+
+        List<string> present = services.Pads.FindPads();
+        // Without the driver there is nothing to do, so leave the DualSense alone to behave normally.
+        CheckDriver();
+        lock (gate)
+        {
+            foreach (string gone in failures.Keys.Except(present, StringComparer.OrdinalIgnoreCase).ToArray()) failures.Remove(gone);
+            ignored.IntersectWith(present);
+            if (!driverInstalled) return;
+            foreach (string path in present)
+            {
+                if (sessions.Count >= Protocol.MaxControllers) break;
+                if (sessions.ContainsKey(path) || ignored.Contains(path)) continue;
+                int id = Enumerable.Range(1, Protocol.MaxControllers).First(n => sessions.Values.All(s => s.Id != n));
+                sessions[path] = new ControllerSession(id, path, options, services);
+            }
+        }
+    }
+
+    void CheckDriver()
+    {
+        if (sessions.Count > 0) return;
+        if (driverInstalled && ++scansSinceDriverCheck < ScansPerDriverCheck) return;
+        scansSinceDriverCheck = 0;
+        SetDriverInstalled(services.Bus.IsInstalled);
+    }
+
+    void SetDriverInstalled(bool value)
+    {
+        if (driverInstalled == value) return;
+        lock (gate) driverInstalled = value;
+        if (value) services.Log.Info("The ViGEmBus driver is available.");
+        else services.Log.Warning("The ViGEmBus driver is not installed or not running.");
+    }
+
+    void Remove(string path, ControllerSession session)
+    {
+        Failure? failure = null;
+        switch (session.State)
+        {
+            case SessionState.Blocked:
+                string? by = findBlocker(session.AccessDenied);
+                string hint = by is null ? "Another program may be holding it." : $"It is probably being blocked by {by}.";
+                failure = Record(path, session, by, $"{session.Problem} {hint}");
+                break;
+            case SessionState.Failed:
+                failure = Record(path, session, null, "Problem: " + session.Problem);
+                break;
+            case SessionState.DriverMissing:
+                SetDriverInstalled(false);
+                break;
+        }
+        lock (gate)
+        {
+            if (failure is null) failures.Remove(path);
+            else failures[path] = failure;
+            if (session.State == SessionState.NotAGamepad) ignored.Add(path);
+            sessions.Remove(path);
+            session.Dispose();
+        }
+    }
+
+    // It is tried again every second, but one line a minute is enough for the same problem.
+    Failure Record(string path, ControllerSession session, string? by, string message)
+    {
+        long now = Environment.TickCount64;
+        Failure? before = failures.GetValueOrDefault(path);
+        bool same = before is not null && before.State == session.State && before.Message == session.Problem && before.BlockedBy == by;
+        if (same && now - before!.LoggedAt < LogAgainMs) return before;
+        services.Log.Warning(message);
+        return new Failure(session.State, session.Problem!, by, now);
+    }
+}

@@ -1,8 +1,10 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/WinSense.Core/WinSense.Core.csproj" />
+    <Project Path="src/WinSense.Service/WinSense.Service.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/WinSense.Service.Tests/WinSense.Service.Tests.csproj" />
     <Project Path="tests/WinSense.Tests/WinSense.Tests.csproj" />
   </Folder>
 </Solution>

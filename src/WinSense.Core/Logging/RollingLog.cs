@@ -2,11 +2,18 @@ using System.Text;
 
 namespace WinSense.Core.Logging;
 
+public interface ILog
+{
+    void Info(string message);
+    void Warning(string message);
+    void Error(string message);
+}
+
 /// <summary>
 /// A small log: 5 files of 1 MB at most. A message that repeats is counted on its existing line instead of adding more.
 /// Logging must never break the service, so file errors are swallowed.
 /// </summary>
-public sealed class RollingLog(string folder, long maxSize = 1024 * 1024, int maxFiles = 5, TimeProvider? clock = null) : IDisposable
+public sealed class RollingLog(string folder, long maxSize = 1024 * 1024, int maxFiles = 5, TimeProvider? clock = null) : ILog, IDisposable
 {
     public const string FileName = "winsense.log";
 

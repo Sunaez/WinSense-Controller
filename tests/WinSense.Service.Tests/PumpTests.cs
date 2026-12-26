@@ -1,0 +1,238 @@
+using System.Diagnostics;
+using WinSense.Core.Config;
+using WinSense.Core.Input;
+using WinSense.Core.Output;
+using WinSense.Service.Controllers;
+using WinSense.Tests;
+
+namespace WinSense.Service.Tests;
+
+public sealed class PumpTests : IDisposable
+{
+    readonly ManualResetEvent stop = new(false);
+    readonly FakeXbox xbox = new();
+    readonly List<IDisposable> cleanup = [];
+    PadPump pump = null!;
+    Task<PumpEnd> running = null!;
+
+    FakePad Start(bool bluetooth = false, bool listen = true, PadOptions? options = null)
+    {
+        var pad = new FakePad(bluetooth, listen);
+        OpenPad opened = pad.Open();
+        pump = new PadPump(opened, xbox, stop, options ?? PadOptions.Default, () => false);
+        running = Task.Factory.StartNew(pump.Run, TaskCreationOptions.LongRunning);
+        cleanup.AddRange([pad, opened]);
+        return pad;
+    }
+
+    PumpEnd Stop()
+    {
+        stop.Set();
+        Assert.True(running.Wait(3000), "The pump didn't stop.");
+        return running.Result;
+    }
+
+    public void Dispose()
+    {
+        stop.Set();
+        try { running?.Wait(3000); } catch (AggregateException) { }
+        pump?.Dispose();
+        cleanup.ForEach(d => d.Dispose());
+    }
+
+    [Theory]
+    [InlineData(Kind.Usb), InlineData(Kind.Bluetooth), InlineData(Kind.BluetoothBasic)]
+    public void Input_reaches_the_virtual_controller_and_repeats_are_not_sent(Kind kind)
+    {
+        FakePad pad = Start(Reports.IsBluetooth(kind));
+        byte[] cross = Reports.Make(kind, lx: 200, a: 0x28);
+        for (int i = 0; i < 5; i++) pad.Send(cross);
+        pad.Send(Reports.Make(kind));
+
+        XboxState first = xbox.Next();
+        Assert.Equal((0x1000, 200 * 257 - 32768), (first.Buttons, first.LeftX));
+        Assert.Equal(0, xbox.Next().Buttons);
+        Assert.True(xbox.NothingMore());
+        Assert.Equal(PumpEnd.Stopped, Stop());
+    }
+
+    [Fact]
+    public void A_controller_that_goes_away_ends_the_pump()
+    {
+        FakePad pad = Start();
+        pad.Send(Reports.Make(Kind.Usb));
+        xbox.Next();
+        pad.Dispose();
+        Assert.True(running.Wait(3000));
+        Assert.Equal(PumpEnd.Disconnected, running.Result);
+    }
+
+    [Theory]
+    [InlineData(false), InlineData(true)]
+    public void Rumble_reaches_the_controller_and_is_switched_off_at_the_end(bool bluetooth)
+    {
+        FakePad pad = Start(bluetooth);
+        int length = bluetooth ? 547 : 48, at = bluetooth ? 3 : 1;
+        xbox.GameRumbles(200, 100);
+        byte[] on = pad.NextWritten()!;
+        Assert.Equal(length, on.Length);
+        Assert.Equal((3, 100, 200), (on[at], on[at + 2], on[at + 3]));
+        if (bluetooth) Assert.Equal(Prototype.Crc(on, 74), BitConverter.ToUInt32(on, 74));
+
+        xbox.GameRumbles(0, 0);
+        byte[] off = pad.NextWritten()!;
+        Assert.Equal((0, 0), (off[at + 2], off[at + 3]));
+
+        xbox.GameRumbles(50, 50);
+        Assert.NotNull(pad.NextWritten());
+        Stop();
+        byte[] last = pad.NextWritten()!;
+        Assert.Equal((3, 0, 0), (last[at], last[at + 2], last[at + 3]));
+    }
+
+    [Fact]
+    public void Nothing_is_written_to_the_controller_with_the_default_settings()
+    {
+        FakePad pad = Start(bluetooth: true);
+        pad.Send(Reports.Make(Kind.Bluetooth));
+        xbox.Next();
+        Stop();
+        Assert.Null(pad.NextWritten(200));
+    }
+
+    [Fact]
+    public void Input_keeps_flowing_while_the_controller_does_not_accept_rumble()
+    {
+        FakePad pad = Start(listen: false);
+        for (int i = 0; i < 4; i++) xbox.GameRumbles((byte)(100 + i), 0); // the first write now hangs
+        var time = Stopwatch.StartNew();
+        for (int i = 0; i < 50; i++)
+        {
+            pad.Send(Reports.Make(Kind.Usb, lx: (byte)(i * 5)));
+            Assert.Equal(i * 5 * 257 - 32768, xbox.Next().LeftX);
+        }
+        Assert.InRange(time.ElapsedMilliseconds, 0, 450); // the prototype would wait 100 ms for each write
+        Assert.Equal(PumpEnd.Stopped, Stop());
+    }
+
+    [Fact]
+    public void Rumble_strength_and_test_rumble()
+    {
+        FakePad pad = Start(options: PadOptions.Default with { RumbleStrength = 50 });
+        xbox.GameRumbles(200, 100);
+        byte[] on = pad.NextWritten()!;
+        Assert.Equal((50, 100), (on[3], on[4]));
+
+        pump.TestRumble();
+        on = pad.NextWritten()!;
+        Assert.Equal((90, 90), (on[3], on[4]));
+        on = pad.NextWritten()!; // ends by itself and goes back to what the game wanted
+        Assert.Equal((50, 100), (on[3], on[4]));
+    }
+
+    [Fact]
+    public void The_virtual_controller_may_refuse_input_for_a_moment()
+    {
+        FakePad pad = Start();
+        xbox.FailNext = 5;
+        byte[] report = Reports.Make(Kind.Usb, a: 0x28);
+        for (int i = 0; i < 6; i++) pad.Send(report); // the same report must be sent again until it is accepted
+        Assert.Equal(0x1000, xbox.Next().Buttons);
+        Stop();
+    }
+
+    [Fact]
+    public void A_virtual_controller_that_stays_broken_is_an_error()
+    {
+        FakePad pad = Start();
+        xbox.FailNext = int.MaxValue;
+        _ = Task.Run(() => { try { while (true) pad.Send(Reports.Make(Kind.Usb)); } catch (Exception) { } }, TestContext.Current.CancellationToken);
+        var e = Assert.Throws<AggregateException>(() => running.Wait(10_000));
+        Assert.Contains("stopped responding", e.InnerException!.Message);
+    }
+
+    [Fact]
+    public void A_new_layout_applies_at_once_even_to_a_held_button()
+    {
+        FakePad pad = Start();
+        pad.Send(Reports.Make(Kind.Usb, a: 0x28));
+        Assert.Equal(0x1000, xbox.Next().Buttons);
+
+        var buttons = Settings.StandardButtons();
+        buttons[DualSenseButton.Cross] = XboxButton.B;
+        pump.SetOptions(PadOptions.Default with { Profile = new InputProfile(new Settings { Buttons = buttons }) });
+        Assert.Equal(0x2000, xbox.Next().Buttons);
+        pump.SetOptions(PadOptions.Default);
+        Assert.Equal(0x1000, xbox.Next().Buttons);
+    }
+
+    [Fact]
+    public void Light_bar_is_released_once_and_then_set()
+    {
+        FakePad pad = Start();
+        pump.SetOptions(PadOptions.Default with { LightBar = new LightBar { Change = true, Red = 200, Green = 100, Blue = 0, Brightness = 50 } });
+        byte[] release = pad.NextWritten()!, colour = pad.NextWritten()!;
+        Assert.Equal((0x02, 0x02), (release[1 + 38], release[1 + 41]));
+        Assert.Equal((0x04, 100, 50, 0), (colour[2], colour[45], colour[46], colour[47]));
+
+        pump.SetOptions(PadOptions.Default with { LightBar = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3 } });
+        colour = pad.NextWritten()!;
+        Assert.Equal((0x04, 1, 2, 3), (colour[2], colour[45], colour[46], colour[47]));
+        Assert.Null(pad.NextWritten(200));
+    }
+
+    [Fact]
+    public void Live_view_and_battery_follow_the_input()
+    {
+        FakePad pad = Start(bluetooth: true);
+        pad.Send(Reports.Make(Kind.Bluetooth, lx: 1, ly: 2, rx: 3, ry: 4, l2: 5, r2: 250, a: 0x28, battery: 0x17));
+        xbox.Next();
+        Assert.True(SpinWait.SpinUntil(() => pump.Live.RightTrigger == 250, 1000));
+        DualSenseState live = pump.Live;
+        Assert.Equal((1, 2, 3, 4, 5), (live.LeftX, live.LeftY, live.RightX, live.RightY, live.LeftTrigger));
+        Assert.True(live.IsPressed(DualSenseButton.Cross));
+        Assert.Equal(new Battery(BatteryState.Charging, 75), pump.Battery);
+    }
+
+    [Fact]
+    public void The_input_loop_allocates_nothing()
+    {
+        FakePad pad = Start();
+        xbox.Quiet = true;
+        void SendMany(int from, int count)
+        {
+            for (int i = 0; i < count; i++) pad.Send(Reports.Make(Kind.Usb, lx: (byte)i, a: (byte)(i % 9)));
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref xbox.Submits) == from + count, 5000));
+        }
+        SendMany(0, 200); // warm up
+        long before = xbox.AllocatedAtLastSubmit;
+        SendMany(200, 2000);
+        Assert.InRange(xbox.AllocatedAtLastSubmit - before, 0, 2000); // under a byte per report: only the runtime's own noise
+    }
+
+    [Fact]
+    public void Driver_messages_are_byte_for_byte_the_prototypes()
+    {
+        // The prototype builds these with BitConverter; this is the same sequence written out.
+        static byte[] Packet(int size, int second) => [.. BitConverter.GetBytes(size), .. BitConverter.GetBytes(second), .. new byte[size - 8]];
+        byte[] actual = new byte[64];
+        Array.Fill(actual, (byte)0xEE);
+
+        Assert.Equal(8, ViGEmController.Packets.Simple(actual, 1));
+        Assert.Equal(Packet(8, 1), actual[..8]);
+
+        byte[] plug = Packet(16, 3);
+        (plug[12], plug[13], plug[14], plug[15]) = (0x5E, 0x04, 0x8E, 0x02);
+        Assert.Equal(16, ViGEmController.Packets.PlugIn(actual, 3));
+        Assert.Equal(plug, actual[..16]);
+
+        var s = new XboxState { Buttons = 0xF3A1, LeftTrigger = 7, RightTrigger = 9, LeftX = -32768, LeftY = 32767, RightX = -2, RightY = 300 };
+        byte[] submit = [.. Packet(20, 2)[..8], .. BitConverter.GetBytes(s.Buttons), 7, 9, .. BitConverter.GetBytes(s.LeftX), .. BitConverter.GetBytes(s.LeftY),
+            .. BitConverter.GetBytes(s.RightX), .. BitConverter.GetBytes(s.RightY)];
+        Assert.Equal(20, ViGEmController.Packets.Submit(actual, 2, s));
+        Assert.Equal(submit, actual[..20]);
+
+        Assert.Equal(12, ViGEmController.Packets.Notify(actual, 2));
+        Assert.Equal(Packet(12, 2), actual[..12]);
+    }
+}

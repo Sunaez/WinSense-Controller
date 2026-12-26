@@ -1,0 +1,183 @@
+using WinSense.Core.Input;
+using WinSense.Core.Ipc;
+using WinSense.Core.Logging;
+
+namespace WinSense.Service.Controllers;
+
+enum SessionState
+{
+    Connecting,
+    Working,
+    /// <summary>Ended normally: stopped, or the controller went away.</summary>
+    Ended,
+    /// <summary>The device isn't a gamepad, so leave it alone.</summary>
+    NotAGamepad,
+    Blocked,
+    DriverMissing,
+    Failed,
+}
+
+/// <summary>What the manager gives every session.</summary>
+sealed record SessionServices(IPadSource Pads, IVirtualBus Bus, ILog Log, Func<string, bool> TurnOffPad);
+
+/// <summary>One physical DualSense paired with one virtual Xbox controller, on its own thread.</summary>
+sealed class ControllerSession : IDisposable
+{
+    readonly SessionServices services;
+    readonly string path;
+    readonly ManualResetEvent stop = new(false);
+    readonly Thread thread;
+    readonly Lock gate = new();
+    PadOptions options;
+    PadPump? pump;       // guarded by gate
+    OpenPad? opened;     // guarded by gate
+    long connectedAt;
+    volatile SessionState state = SessionState.Connecting;
+    volatile string? problem;
+
+    public int Id { get; }
+    public SessionState State => state;
+    public bool Finished => state is not (SessionState.Connecting or SessionState.Working);
+    /// <summary>What went wrong, in plain English.</summary>
+    public string? Problem => problem;
+    /// <summary>For <see cref="SessionState.Blocked"/>: see <see cref="PadBlockedException.AccessDenied"/>.</summary>
+    public bool AccessDenied { get; private set; }
+
+    public ControllerSession(int id, string path, PadOptions options, SessionServices services)
+    {
+        Id = id;
+        this.path = path;
+        this.options = options;
+        this.services = services;
+        thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = $"Controller {id}" };
+        thread.Start();
+    }
+
+    public void SignalStop() => stop.Set();
+
+    /// <summary>Unplugs the virtual controller and closes the DualSense.</summary>
+    public bool Stop()
+    {
+        stop.Set();
+        return thread.Join(5000);
+    }
+
+    /// <summary>Only call this after the session has finished.</summary>
+    public void Dispose()
+    {
+        if (thread.Join(0) || Finished) stop.Dispose();
+    }
+
+    public void SetOptions(PadOptions value)
+    {
+        lock (gate)
+        {
+            options = value;
+            pump?.SetOptions(value);
+        }
+    }
+
+    public bool TestRumble()
+    {
+        lock (gate)
+        {
+            if (pump is not { RumbleAvailable: true }) return false;
+            pump.TestRumble();
+            return true;
+        }
+    }
+
+    public bool TryGetLive(out DualSenseState live)
+    {
+        lock (gate)
+        {
+            live = pump?.Live ?? default;
+            return pump is not null;
+        }
+    }
+
+    /// <summary>Null unless the controller is working.</summary>
+    public ControllerStatus? GetStatus()
+    {
+        lock (gate)
+        {
+            if (pump is null || opened is null) return null;
+            Battery battery = pump.Battery;
+            return new ControllerStatus
+            {
+                Id = Id,
+                IsEdge = opened.IsEdge,
+                Connection = opened.Bluetooth ? ConnectionType.Bluetooth : ConnectionType.Usb,
+                Battery = battery.State,
+                BatteryPercent = battery.Percent,
+                RumbleAvailable = pump.RumbleAvailable,
+                Shared = opened.Shared,
+                ConnectedSeconds = (Environment.TickCount64 - connectedAt) / 1000,
+            };
+        }
+    }
+
+    void Run()
+    {
+        SessionState end;
+        try
+        {
+            end = Work();
+        }
+        catch (PadBlockedException e)
+        {
+            AccessDenied = e.AccessDenied;
+            problem = e.Message;
+            end = SessionState.Blocked;
+        }
+        catch (DriverMissingException e)
+        {
+            problem = e.Message;
+            end = SessionState.DriverMissing;
+        }
+        catch (Exception e)
+        {
+            problem = e.Message;
+            end = SessionState.Failed;
+        }
+        state = end;
+    }
+
+    SessionState Work()
+    {
+        using OpenPad? pad = services.Pads.Open(path);
+        if (pad is null) return SessionState.NotAGamepad;
+
+        // Closed in reverse order: our reads and writes, then the virtual controller, then the DualSense.
+        using IVirtualController xbox = services.Bus.PlugIn();
+        using PadPump running = Attach(pad, xbox);
+        string name = pad.IsEdge ? "DualSense Edge" : "DualSense";
+        try
+        {
+            services.Log.Info($"{name} connected by {(pad.Bluetooth ? "Bluetooth" : "USB")}, now acting as an Xbox controller.{pad.Note}");
+            PumpEnd end = running.Run();
+            services.Log.Info(end == PumpEnd.Disconnected ? $"{name} disconnected." : $"{name} released.");
+            return SessionState.Ended;
+        }
+        finally
+        {
+            lock (gate)
+            {
+                pump = null;
+                opened = null;
+            }
+        }
+    }
+
+    PadPump Attach(OpenPad pad, IVirtualController xbox)
+    {
+        lock (gate)
+        {
+            opened = pad;
+            pump = new PadPump(pad, xbox, stop, options, () => services.TurnOffPad(path));
+            connectedAt = Environment.TickCount64;
+            state = SessionState.Working;
+            return pump;
+        }
+    }
+}
