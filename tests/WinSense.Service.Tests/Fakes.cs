@@ -52,7 +52,12 @@ sealed partial class FakePad : IDisposable
 
     public ManualResetEventSlim ClosedByService { get; } = new();
 
-    public void Send(byte[] report) => device.Write(report);
+    public void Send(byte[] report)
+    {
+        // The service can have opened its end a moment before this end notices.
+        Assert.True(SpinWait.SpinUntil(() => device.IsConnected, 3000), "The service didn't open the controller.");
+        device.Write(report);
+    }
 
     /// <summary>The next report the service sent to the controller, or null if there is none in time.</summary>
     public byte[]? NextWritten(int timeoutMs = 3000) => written.TryTake(out byte[]? r, timeoutMs) ? r : null;

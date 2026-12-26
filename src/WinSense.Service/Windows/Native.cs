@@ -70,6 +70,10 @@ static unsafe partial class Native
     [return: MarshalAs(UnmanagedType.U1)]
     public static partial bool HidD_GetFeature(SafeFileHandle handle, byte* buffer, int length);
 
+    [LibraryImport("hid.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static partial bool HidD_GetSerialNumberString(SafeFileHandle handle, char* buffer, int bytes);
+
     [LibraryImport("cfgmgr32.dll")]
     public static partial int CM_Register_Notification(ref NotifyFilter filter, nint context, nint callback, out nint notification);
     [LibraryImport("cfgmgr32.dll")]

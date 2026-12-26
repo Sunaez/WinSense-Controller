@@ -20,7 +20,8 @@ sealed class WinSenseService : ServiceBase
 
     protected override void OnStart(string[] args)
     {
-        host = new ServiceHost(DataFolder.DefaultPath);
+        string folder = DataFolder.DefaultPath;
+        host = new ServiceHost(folder, DataFolder.Prepare(folder));
         host.Start();
     }
 
@@ -38,4 +39,7 @@ sealed class WinSenseService : ServiceBase
         if (status == PowerBroadcastStatus.ResumeAutomatic) host?.OnResume();
         return true;
     }
+
+    // Lock, unlock, sign-in, sign-out and switching user.
+    protected override void OnSessionChange(SessionChangeDescription change) => host?.OnSessionChange(change.Reason, change.SessionId);
 }

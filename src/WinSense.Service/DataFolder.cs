@@ -16,20 +16,31 @@ static class DataFolder
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WinSenseController");
 
-    /// <summary>Creates or repairs the folder. Throws if it can't be made safe.</summary>
-    public static void Prepare(string path)
+    /// <summary>Creates or repairs the folder. Never throws; returns anything the log should mention.</summary>
+    public static List<string> Prepare(string path)
     {
-        var folder = new DirectoryInfo(path);
-        if (folder.Exists && !IsTrusted(folder))
+        var notes = new List<string>();
+        try
         {
-            // Someone else made it, and could still change it. Move it aside rather than delete what's in it.
-            folder.MoveTo($"{path}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmss}");
-            folder = new DirectoryInfo(path);
-        }
+            var folder = new DirectoryInfo(path);
+            if (folder.Exists && !IsTrusted(folder))
+            {
+                // Another account made it, and could still change it. Move it aside rather than delete what's in it.
+                string aside = $"{path}.untrusted-{Guid.NewGuid():N}";
+                folder.MoveTo(aside);
+                notes.Add($"The data folder belonged to another account, so it was moved aside and the settings start fresh. The old one is now called {Path.GetFileName(aside)}.");
+                folder = new DirectoryInfo(path);
+            }
 
-        DirectorySecurity security = Permissions();
-        if (folder.Exists) folder.SetAccessControl(security);
-        else folder.Create(security);
+            DirectorySecurity security = Permissions();
+            if (folder.Exists) folder.SetAccessControl(security);
+            else folder.Create(security);
+        }
+        catch (Exception e)
+        {
+            notes.Add($"The data folder couldn't be prepared, so settings and logs may not be saved (error {e.HResult & 0xFFFF}).");
+        }
+        return notes;
     }
 
     static bool IsTrusted(DirectoryInfo folder)

@@ -79,7 +79,7 @@ public sealed class ManagerTests : IDisposable
         FakeXbox xbox = bus.Next();
         WaitFor(ServiceState.Working);
 
-        manager.SetSettings(new Settings { Enabled = false });
+        manager.Apply(new Settings { Enabled = false }, offUntilRestart: false);
         await Settle();
         Assert.True(xbox.Unplugged);
         Assert.True(pad.ClosedByService.Wait(3000, TestContext.Current.CancellationToken));
@@ -95,12 +95,12 @@ public sealed class ManagerTests : IDisposable
     [Fact]
     public async Task Off_until_restart_and_back_on()
     {
-        manager.SetOffUntilRestart(true);
+        manager.Apply(new Settings(), offUntilRestart: true);
         Connect();
         await Settle();
         StatusReport status = manager.GetStatus();
         Assert.Equal((ServiceState.Off, true), (status.State, status.OffUntilRestart));
-        manager.SetOffUntilRestart(false);
+        manager.Apply(new Settings(), offUntilRestart: false);
         bus.Next();
         WaitFor(ServiceState.Working);
     }
@@ -158,7 +158,7 @@ public sealed class ManagerTests : IDisposable
         var buttons = Settings.StandardButtons();
         buttons[DualSenseButton.Cross] = XboxButton.None;
         var settings = new Settings { Buttons = buttons, LeftStickDeadZone = 50 };
-        manager.SetSettings(settings);
+        manager.Apply(settings, false);
         FakePad pad = Connect();
         FakeXbox xbox = bus.Next();
         pad.Send(Reports.Make(Kind.Usb, lx: 150, a: 0x28));
@@ -171,7 +171,7 @@ public sealed class ManagerTests : IDisposable
         manager.Locked = false;
         Assert.Equal(0, xbox.Next().Buttons);
 
-        manager.SetSettings(settings with { StandardLayoutWhenLocked = false });
+        manager.Apply(settings with { StandardLayoutWhenLocked = false }, false);
         manager.Locked = true;
         Assert.True(xbox.NothingMore());
     }

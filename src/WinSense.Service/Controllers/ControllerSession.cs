@@ -18,7 +18,7 @@ enum SessionState
 }
 
 /// <summary>What the manager gives every session.</summary>
-sealed record SessionServices(IPadSource Pads, IVirtualBus Bus, ILog Log, Func<string, bool> TurnOffPad);
+sealed record SessionServices(IPadSource Pads, IVirtualBus Bus, ILog Log, Func<OpenPad, bool> TurnOffPad);
 
 /// <summary>One physical DualSense paired with one virtual Xbox controller, on its own thread.</summary>
 sealed class ControllerSession : IDisposable
@@ -174,7 +174,7 @@ sealed class ControllerSession : IDisposable
         lock (gate)
         {
             opened = pad;
-            pump = new PadPump(pad, xbox, stop, options, () => services.TurnOffPad(path));
+            pump = new PadPump(pad, xbox, stop, options, () => services.TurnOffPad(pad));
             connectedAt = Environment.TickCount64;
             state = SessionState.Working;
             return pump;

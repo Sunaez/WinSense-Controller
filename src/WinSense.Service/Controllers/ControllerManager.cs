@@ -67,19 +67,15 @@ sealed class ControllerManager
         wake.Set();
     }
 
-    public void SetSettings(Settings value)
+    /// <summary>Takes over the settings and the on/off state together, so it can never be briefly on in between.</summary>
+    public void Apply(Settings value, bool offUntilRestart)
     {
         lock (gate)
         {
             settings = value;
+            this.offUntilRestart = offUntilRestart;
             UpdateOptions();
         }
-        wake.Set();
-    }
-
-    public void SetOffUntilRestart(bool value)
-    {
-        lock (gate) offUntilRestart = value;
         wake.Set();
     }
 
