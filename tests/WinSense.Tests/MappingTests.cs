@@ -6,14 +6,14 @@ namespace WinSense.Tests;
 
 public class MappingTests
 {
-    static DualSenseState Pressed(params DualSenseButton[] buttons)
+    static PadState Pressed(params PadButton[] buttons)
     {
-        var s = new DualSenseState { LeftX = 128, LeftY = 128, RightX = 128, RightY = 128 };
-        foreach (DualSenseButton b in buttons) s.Buttons |= 1u << (int)b;
+        var s = new PadState { LeftX = 128, LeftY = 128, RightX = 128, RightY = 128 };
+        foreach (PadButton b in buttons) s.Buttons |= 1u << (int)b;
         return s;
     }
 
-    static Settings Remap(params (DualSenseButton From, XboxButton To)[] changes)
+    static Settings Remap(params (PadButton From, XboxButton To)[] changes)
     {
         var buttons = Settings.StandardButtons();
         foreach (var (from, to) in changes) buttons[from] = to;
@@ -23,7 +23,7 @@ public class MappingTests
     [Fact]
     public void Every_button_can_become_every_xbox_button()
     {
-        foreach (DualSenseButton from in Enum.GetValues<DualSenseButton>())
+        foreach (PadButton from in Enum.GetValues<PadButton>())
             foreach (XboxButton to in Enum.GetValues<XboxButton>())
                 Assert.Equal(XboxState.BitFor(to), new InputProfile(Remap((from, to))).Map(Pressed(from)).Buttons);
     }
@@ -31,10 +31,10 @@ public class MappingTests
     [Fact]
     public void Swapped_buttons_do_not_affect_the_others()
     {
-        var profile = new InputProfile(Remap((DualSenseButton.Cross, XboxButton.B), (DualSenseButton.Circle, XboxButton.A)));
-        Assert.Equal(0x2000, profile.Map(Pressed(DualSenseButton.Cross)).Buttons);
-        Assert.Equal(0x1000, profile.Map(Pressed(DualSenseButton.Circle)).Buttons);
-        Assert.Equal(0x3000 | 0x0100, profile.Map(Pressed(DualSenseButton.Cross, DualSenseButton.Circle, DualSenseButton.L1)).Buttons);
+        var profile = new InputProfile(Remap((PadButton.Cross, XboxButton.B), (PadButton.Circle, XboxButton.A)));
+        Assert.Equal(0x2000, profile.Map(Pressed(PadButton.Cross)).Buttons);
+        Assert.Equal(0x1000, profile.Map(Pressed(PadButton.Circle)).Buttons);
+        Assert.Equal(0x3000 | 0x0100, profile.Map(Pressed(PadButton.Cross, PadButton.Circle, PadButton.L1)).Buttons);
     }
 
     [Fact]
@@ -49,9 +49,9 @@ public class MappingTests
     [Fact]
     public void The_standard_profile_ignores_settings()
     {
-        var odd = new InputProfile(Remap((DualSenseButton.Cross, XboxButton.None)) with { LeftStickDeadZone = 50 });
-        Assert.Equal(0, odd.Map(Pressed(DualSenseButton.Cross)).Buttons);
-        Assert.Equal(0x1000, InputProfile.Standard.Map(Pressed(DualSenseButton.Cross)).Buttons);
+        var odd = new InputProfile(Remap((PadButton.Cross, XboxButton.None)) with { LeftStickDeadZone = 50 });
+        Assert.Equal(0, odd.Map(Pressed(PadButton.Cross)).Buttons);
+        Assert.Equal(0x1000, InputProfile.Standard.Map(Pressed(PadButton.Cross)).Buttons);
     }
 
     [Theory]
@@ -106,7 +106,7 @@ public class MappingTests
     [Fact]
     public void Each_dead_zone_setting_reaches_the_right_control()
     {
-        var s = new DualSenseState { LeftX = 140, LeftY = 128, RightX = 140, RightY = 128, LeftTrigger = 20, RightTrigger = 20 };
+        var s = new PadState { LeftX = 140, LeftY = 128, RightX = 140, RightY = 128, LeftTrigger = 20, RightTrigger = 20 };
         XboxState none = new InputProfile(new Settings()).Map(s);
 
         XboxState x = new InputProfile(new Settings { LeftStickDeadZone = 20 }).Map(s);
@@ -141,7 +141,7 @@ public class MappingTests
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 10_000; i++)
             {
-                ReportParser.TryParse(report, true, out DualSenseState s, out _);
+                ReportParser.TryParse(report, PadModel.DualSense, true, out PadState s, out _);
                 sum += profile.Map(s).Buttons;
             }
             if (pass == 1) Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
@@ -152,7 +152,7 @@ public class MappingTests
     [Fact]
     public void Sticks_can_be_inverted_and_swapped_without_losing_range()
     {
-        var up = new DualSenseState { LeftX = 200, LeftY = 0, RightX = 128, RightY = 255 };
+        var up = new PadState { LeftX = 200, LeftY = 0, RightX = 128, RightY = 255 };
         XboxState normal = InputProfile.Standard.Map(up);
         XboxState inverted = new InputProfile(new Settings { InvertLeftStick = true }).Map(up);
         Assert.Equal((32767, -32768), ((int)normal.LeftY, (int)inverted.LeftY));

@@ -95,12 +95,12 @@ public sealed record ControllerStatus
 {
     /// <summary>1 to 4. Stays the same while the controller is connected.</summary>
     public int Id { get; set; }
-    public bool IsEdge { get; set; }
+    public PadModel Model { get; set; }
     public ConnectionType Connection { get; set; }
     public BatteryState Battery { get; set; }
     public int BatteryPercent { get; set; }
     public bool RumbleAvailable { get; set; }
-    /// <summary>True if exclusive access was refused, so games may see two controllers.</summary>
+    /// <summary>True if other programs can use the controller too, by choice or because sole access was refused. Games may then see two.</summary>
     public bool Shared { get; set; }
     public long ConnectedSeconds { get; set; }
 }

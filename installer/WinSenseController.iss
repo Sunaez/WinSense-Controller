@@ -480,7 +480,7 @@ begin
     CloseServiceHandle(Manager);
   end;
   if Failure <> '' then exit;
-  Exec(ExpandConstant('{sys}\sc.exe'), 'description {#Service} "Makes a DualSense act as an Xbox 360 controller from startup, before sign-in."', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'description {#Service} "Makes PlayStation controllers act as Xbox 360 controllers from startup, before sign-in."', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\sc.exe'), 'failure {#Service} reset= 86400 actions= restart/2000/restart/5000/restart/30000', '', SW_HIDE, ewWaitUntilTerminated, Code);
 
   Allow(Path);

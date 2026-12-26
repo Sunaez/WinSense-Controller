@@ -13,7 +13,7 @@ public sealed class InputProfile
     /// <summary>Exactly what the prototype does. Also used at the lock screen.</summary>
     public static readonly InputProfile Standard = new(new Settings());
 
-    readonly ushort[] targets = new ushort[DualSenseState.ButtonCount];
+    readonly ushort[] targets = new ushort[PadState.ButtonCount];
     readonly int leftStick, rightStick, leftTrigger, rightTrigger, fullPress;
     readonly bool invertLeft, invertRight, swap;
 
@@ -31,7 +31,7 @@ public sealed class InputProfile
         swap = settings.SwapSticks;
     }
 
-    public XboxState Map(in DualSenseState s)
+    public XboxState Map(in PadState s)
     {
         XboxState x = default;
         for (uint left = s.Buttons; left != 0; left &= left - 1)

@@ -95,7 +95,7 @@ public sealed class HostTests : IDisposable
     {
         await Power(PowerMode.Off);
         var buttons = Settings.StandardButtons();
-        buttons[DualSenseButton.Mic] = XboxButton.Xbox;
+        buttons[PadButton.Mic] = XboxButton.Xbox;
         using (var client = new TestClient(pipe))
         {
             var wanted = new Settings { Enabled = true, RumbleStrength = 70, Buttons = buttons };
@@ -105,7 +105,7 @@ public sealed class HostTests : IDisposable
         using (var client = new TestClient(pipe))
         {
             Settings got = (await client.AskAsync(RequestType.GetSettings)).Settings!;
-            Assert.Equal((false, 70, XboxButton.Xbox), (got.Enabled, got.RumbleStrength, got.Buttons[DualSenseButton.Mic]));
+            Assert.Equal((false, 70, XboxButton.Xbox), (got.Enabled, got.RumbleStrength, got.Buttons[PadButton.Mic]));
         }
     }
 

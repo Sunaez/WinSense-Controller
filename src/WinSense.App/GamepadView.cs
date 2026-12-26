@@ -15,6 +15,14 @@ sealed class GamepadView : FrameworkElement
         "L210,148 C220,148 226,150 232,158 L254,184 C270,204 294,200 296,176 C298,150 284,104 268,72 C258,52 238,46 216,50 Z");
 
     LiveInput? input;
+    PadModel model;
+
+    /// <summary>A DualShock 4 has no mic button.</summary>
+    public PadModel Model
+    {
+        get => model;
+        set { if (model != value) { model = value; InvalidateVisual(); } }
+    }
 
     /// <summary>Null when there is nothing to show.</summary>
     public LiveInput? Input
@@ -38,37 +46,37 @@ sealed class GamepadView : FrameworkElement
 
         Brush lit = Ui.Brush("Accent"), panel = Ui.Brush("Raised");
         var outline = new Pen(Ui.Brush(input is null ? "Edge" : "Soft"), 1.75) { LineJoin = PenLineJoin.Round };
-        Brush Fill(DualSenseButton b) => Pressed(b) ? lit : panel;
-        void Pill(DualSenseButton b, double x, double y, double w, double h, double r) => dc.DrawRoundedRectangle(Fill(b), outline, new Rect(x, y, w, h), r, r);
-        void Dot(DualSenseButton b, double x, double y, double r) => dc.DrawEllipse(Fill(b), outline, new Point(x, y), r, r);
+        Brush Fill(PadButton b) => Pressed(b) ? lit : panel;
+        void Pill(PadButton b, double x, double y, double w, double h, double r) => dc.DrawRoundedRectangle(Fill(b), outline, new Rect(x, y, w, h), r, r);
+        void Dot(PadButton b, double x, double y, double r) => dc.DrawEllipse(Fill(b), outline, new Point(x, y), r, r);
 
         Trigger(dc, outline, panel, lit, 64, input?.LeftTrigger ?? 0);
         Trigger(dc, outline, panel, lit, 214, input?.RightTrigger ?? 0);
-        Pill(DualSenseButton.L1, 62, 32, 46, 9, 4);
-        Pill(DualSenseButton.R1, 212, 32, 46, 9, 4);
+        Pill(PadButton.L1, 62, 32, 46, 9, 4);
+        Pill(PadButton.R1, 212, 32, 46, 9, 4);
         dc.DrawGeometry(panel, outline, Body);
 
-        Pill(DualSenseButton.Touchpad, 121, 56, 78, 38, 5);
-        Pill(DualSenseButton.Create, 107, 58, 6, 13, 3);
-        Pill(DualSenseButton.Options, 207, 58, 6, 13, 3);
+        Pill(PadButton.Touchpad, 121, 56, 78, 38, 5);
+        Pill(PadButton.Create, 107, 58, 6, 13, 3);
+        Pill(PadButton.Options, 207, 58, 6, 13, 3);
 
-        Pill(DualSenseButton.DpadUp, 72, 68, 12, 14, 3);
-        Pill(DualSenseButton.DpadDown, 72, 94, 12, 14, 3);
-        Pill(DualSenseButton.DpadLeft, 58, 82, 14, 12, 3);
-        Pill(DualSenseButton.DpadRight, 84, 82, 14, 12, 3);
-        Dot(DualSenseButton.Triangle, 242, 71, 7.5);
-        Dot(DualSenseButton.Cross, 242, 105, 7.5);
-        Dot(DualSenseButton.Square, 225, 88, 7.5);
-        Dot(DualSenseButton.Circle, 259, 88, 7.5);
+        Pill(PadButton.DpadUp, 72, 68, 12, 14, 3);
+        Pill(PadButton.DpadDown, 72, 94, 12, 14, 3);
+        Pill(PadButton.DpadLeft, 58, 82, 14, 12, 3);
+        Pill(PadButton.DpadRight, 84, 82, 14, 12, 3);
+        Dot(PadButton.Triangle, 242, 71, 7.5);
+        Dot(PadButton.Cross, 242, 105, 7.5);
+        Dot(PadButton.Square, 225, 88, 7.5);
+        Dot(PadButton.Circle, 259, 88, 7.5);
 
-        Stick(dc, outline, panel, lit, 116, input?.LeftX ?? 128, input?.LeftY ?? 128, Pressed(DualSenseButton.L3));
-        Stick(dc, outline, panel, lit, 204, input?.RightX ?? 128, input?.RightY ?? 128, Pressed(DualSenseButton.R3));
-        Dot(DualSenseButton.PS, 160, 112, 6.5);
-        Pill(DualSenseButton.Mic, 153, 128, 14, 6, 3);
+        Stick(dc, outline, panel, lit, 116, input?.LeftX ?? 128, input?.LeftY ?? 128, Pressed(PadButton.L3));
+        Stick(dc, outline, panel, lit, 204, input?.RightX ?? 128, input?.RightY ?? 128, Pressed(PadButton.R3));
+        Dot(PadButton.PS, 160, 112, 6.5);
+        if (model != PadModel.DualShock4) Pill(PadButton.Mic, 153, 128, 14, 6, 3);
         dc.Pop();
     }
 
-    bool Pressed(DualSenseButton b) => input is not null && (input.Buttons & (1u << (int)b)) != 0;
+    bool Pressed(PadButton b) => input is not null && (input.Buttons & (1u << (int)b)) != 0;
 
     static void Trigger(DrawingContext dc, Pen outline, Brush panel, Brush lit, double x, byte value)
     {

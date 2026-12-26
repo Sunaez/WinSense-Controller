@@ -11,13 +11,27 @@ public enum BatteryState
     Fault,
 }
 
-/// <summary>Battery level from the status byte. The controller only reports steps of 10%.</summary>
+/// <summary>Battery level from the status byte. The controllers only report steps of 10%.</summary>
 public readonly record struct Battery(BatteryState State, int Percent)
 {
     public static readonly Battery Unknown = new(BatteryState.Unknown, 0);
 
-    /// <summary>Low half: level 0 to 10. High half: charging state.</summary>
-    public static Battery FromStatusByte(byte status)
+    /// <summary>DualShock 4. Low half: level 0 to 10, or 11 for full and above that a fault while the cable is in. Bit 4: cable.</summary>
+    public static Battery FromDualShock4(byte status)
+    {
+        int level = status & 0x0F;
+        var step = new Battery(BatteryState.Discharging, Math.Min(level * 10 + 5, 100));
+        if ((status & 0x10) == 0) return step;
+        return level switch
+        {
+            <= 10 => step with { State = BatteryState.Charging },
+            11 => new Battery(BatteryState.Full, 100),
+            _ => new Battery(BatteryState.Fault, 0),
+        };
+    }
+
+    /// <summary>DualSense. Low half: level 0 to 10. High half: charging state.</summary>
+    public static Battery FromDualSense(byte status)
     {
         int percent = Math.Min((status & 0x0F) * 10 + 5, 100);
         return (status >> 4) switch

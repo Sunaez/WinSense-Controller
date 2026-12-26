@@ -15,9 +15,9 @@ public sealed class PumpTests : IDisposable
     PadPump pump = null!;
     Task<PumpEnd> running = null!;
 
-    FakePad Start(bool bluetooth = false, bool listen = true, PadOptions? options = null)
+    FakePad Start(bool bluetooth = false, bool listen = true, PadOptions? options = null, PadModel model = PadModel.DualSense)
     {
-        var pad = new FakePad(bluetooth, listen);
+        var pad = new FakePad(bluetooth, listen, model);
         OpenPad opened = pad.Open();
         pump = new PadPump(opened, xbox, stop, options ?? PadOptions.Default, () => false);
         running = Task.Factory.StartNew(pump.Run, TaskCreationOptions.LongRunning);
@@ -42,9 +42,10 @@ public sealed class PumpTests : IDisposable
 
     [Theory]
     [InlineData(Kind.Usb), InlineData(Kind.Bluetooth), InlineData(Kind.BluetoothBasic)]
+    [InlineData(Kind.Ds4Usb), InlineData(Kind.Ds4Bluetooth), InlineData(Kind.Ds4Basic)]
     public void Input_reaches_the_virtual_controller_and_repeats_are_not_sent(Kind kind)
     {
-        FakePad pad = Start(Reports.IsBluetooth(kind));
+        FakePad pad = Start(Reports.IsBluetooth(kind), model: Reports.Model(kind));
         byte[] cross = Reports.Make(kind, lx: 200, a: 0x28);
         for (int i = 0; i < 5; i++) pad.Send(cross);
         pad.Send(Reports.Make(kind));
@@ -159,7 +160,7 @@ public sealed class PumpTests : IDisposable
         Assert.Equal(0x1000, xbox.Next().Buttons);
 
         var buttons = Settings.StandardButtons();
-        buttons[DualSenseButton.Cross] = XboxButton.B;
+        buttons[PadButton.Cross] = XboxButton.B;
         pump.SetOptions(PadOptions.Default with { Profile = new InputProfile(new Settings { Buttons = buttons }) });
         Assert.Equal(0x2000, xbox.Next().Buttons);
         pump.SetOptions(PadOptions.Default);
@@ -188,9 +189,9 @@ public sealed class PumpTests : IDisposable
         pad.Send(Reports.Make(Kind.Bluetooth, lx: 1, ly: 2, rx: 3, ry: 4, l2: 5, r2: 250, a: 0x28, battery: 0x17));
         xbox.Next();
         Assert.True(SpinWait.SpinUntil(() => pump.Live.RightTrigger == 250, 1000));
-        DualSenseState live = pump.Live;
+        PadState live = pump.Live;
         Assert.Equal((1, 2, 3, 4, 5), (live.LeftX, live.LeftY, live.RightX, live.RightY, live.LeftTrigger));
-        Assert.True(live.IsPressed(DualSenseButton.Cross));
+        Assert.True(live.IsPressed(PadButton.Cross));
         Assert.Equal(new Battery(BatteryState.Charging, 75), pump.Battery);
     }
 
@@ -234,5 +235,45 @@ public sealed class PumpTests : IDisposable
 
         Assert.Equal(12, ViGEmController.Packets.Notify(actual, 2));
         Assert.Equal(Packet(12, 2), actual[..12]);
+    }
+
+    [Theory]
+    [InlineData(false), InlineData(true)]
+    public void A_dualshock_4_rumbles_and_stops_at_the_end(bool bluetooth)
+    {
+        FakePad pad = Start(bluetooth, model: PadModel.DualShock4);
+        int length = bluetooth ? 547 : 32, at = bluetooth ? 3 : 1;
+        xbox.GameRumbles(200, 100);
+        byte[] on = pad.NextWritten()!;
+        Assert.Equal((length, 0x01, 100, 200), (on.Length, on[at], on[at + 3], on[at + 4]));
+        Stop();
+        byte[] last = pad.NextWritten()!;
+        Assert.Equal((0x01, 0, 0), (last[at], last[at + 3], last[at + 4]));
+        Assert.Null(pad.NextWritten(200));
+    }
+
+    [Fact]
+    public void A_number_is_shown_on_the_small_lights_and_then_left_alone()
+    {
+        FakePad pad = Start(options: PadOptions.Default with { Number = 2 });
+        byte[] lights = pad.NextWritten()!;
+        Assert.Equal((0x10, 0b01010), (lights[2], lights[1 + 43]));
+        pump.SetOptions(PadOptions.Default with { Number = 2, RumbleStrength = 50 });
+        pump.SetOptions(PadOptions.Default);
+        Assert.Null(pad.NextWritten(200));
+        pump.SetOptions(PadOptions.Default with { Number = 1 });
+        Assert.Equal(0b00100, pad.NextWritten()![1 + 43]);
+    }
+
+    [Fact]
+    public void A_dualshock_4_shows_its_number_as_a_colour_unless_one_was_chosen()
+    {
+        FakePad pad = Start(options: PadOptions.Default with { Number = 2 }, model: PadModel.DualShock4);
+        Assert.Equal([0x02, 0, 0, 0, 0, 64, 0, 0], pad.NextWritten()![1..9]);
+        var own = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3 };
+        pump.SetOptions(PadOptions.Default with { Number = 2, LightBar = own });
+        Assert.Equal([0x02, 0, 0, 0, 0, 1, 2, 3], pad.NextWritten()![1..9]);
+        pump.SetOptions(PadOptions.Default with { Number = 3, LightBar = own });
+        Assert.Null(pad.NextWritten(200));
     }
 }

@@ -1,6 +1,10 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using WinSense.Core.Input;
 using WinSense.Core.Ipc;
 
 namespace WinSense.App.Pages;
@@ -13,6 +17,9 @@ sealed class StatusPage : UserControl, IPage
     readonly TextBlock startup = Ui.Text("", "Soft");
     readonly Button button;
     readonly Grid controllers = new();
+    readonly Button add;
+    readonly StackPanel steps = new() { Visibility = Visibility.Collapsed };
+    readonly TextBlock addProblem = Ui.Announced("Attention");
     StatusText? shown;
     bool busy;
 
@@ -39,6 +46,18 @@ sealed class StatusPage : UserControl, IPage
         var all = new StackPanel { Margin = new Thickness(28, 28, 28, 24) };
         all.Children.Add(top);
         all.Children.Add(controllers.Margin(0, 26));
+        add = Ui.Button("Add a controller", () => ShowSteps(steps.Visibility != Visibility.Visible));
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        steps.Children.Add(Ui.Text("With a cable: plug it in. That's all."));
+        steps.Children.Add(Ui.Text("With Bluetooth, the first time only:").Margin(0, 10));
+        steps.Children.Add(Ui.Text("1.  With the controller off, hold Create and the PS button together until its light flashes quickly. On a DualShock 4, hold Share and the PS button.", "Soft").Margin(0, 4));
+        steps.Children.Add(Ui.Text("2.  In Windows, choose Add device, then Bluetooth, then the controller. It may be called \"Wireless Controller\".", "Soft").Margin(0, 4));
+        Button windows = Ui.Button("Open Bluetooth settings", OpenBluetoothSettings);
+        windows.HorizontalAlignment = HorizontalAlignment.Left;
+        steps.Children.Add(windows.Margin(0, 12));
+        steps.Children.Add(addProblem.Margin(0, 8));
+        all.Children.Add(add.Margin(0, 20));
+        all.Children.Add(steps.Margin(0, 12));
         all.Children.Add(startup.Margin(0, 18));
         Content = new ScrollViewer { Content = all, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
 
@@ -46,7 +65,26 @@ sealed class StatusPage : UserControl, IPage
         (mark.Visibility, button.Visibility) = (Visibility.Hidden, Visibility.Hidden);
     }
 
-    public void SetShown(bool value) { }
+    public void SetShown(bool value)
+    {
+        if (!value) ShowSteps(false);
+    }
+
+    void ShowSteps(bool show)
+    {
+        steps.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        add.Content = show ? "Hide the steps" : "Add a controller";
+        addProblem.Text = "";
+    }
+
+    void OpenBluetoothSettings()
+    {
+        try { Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true })?.Dispose(); }
+        catch (Exception e) when (e is Win32Exception or FileNotFoundException or InvalidOperationException)
+        {
+            addProblem.Text = "Windows didn't open it. Open Settings, then Bluetooth & devices.";
+        }
+    }
 
     void Update()
     {
@@ -69,6 +107,9 @@ sealed class StatusPage : UserControl, IPage
             ? model.Settings is { WorkBeforeSignIn: false } ? "Starts with Windows, but waits until you sign in." : "Works as soon as the PC turns on, even before you sign in."
             : "Doesn't start with Windows. Run WinSenseController-Setup.exe again to repair this.";
         ShowControllers(model.Status?.Controllers ?? []);
+        bool canAdd = model.Status is { State: ServiceState.Working or ServiceState.Waiting, Controllers.Length: < Protocol.MaxControllers };
+        add.Visibility = canAdd ? Visibility.Visible : Visibility.Collapsed;
+        if (!canAdd) ShowSteps(false);
     }
 
     void ShowControllers(ControllerStatus[] list)
@@ -83,19 +124,20 @@ sealed class StatusPage : UserControl, IPage
         Row(["Controller", "Connection", "Battery", "Rumble", "Connected for"], "Soft");
         foreach (ControllerStatus c in list)
         {
-            string name = (c.IsEdge ? "DualSense Edge" : "DualSense") + (list.Length > 1 ? $" {c.Id}" : "");
+            string name = StatusText.Name(c, list.Length);
             Row([name, StatusText.Connection(c), StatusText.Battery(c), c.RumbleAvailable ? "Available" : "Not available", StatusText.Duration(c.ConnectedSeconds)], "Ink");
-            if (c.Shared) Note($"{name} is also open in another program, so games may see two controllers.");
+            if (c.Shared && model.Settings is not { ShareController: true }) Note($"{name} is also open in another program, so games may see two controllers.", "Attention");
         }
+        if (model.Settings is { ShareController: true }) Note("Shared with other apps, as set. Games may see two controllers.", "Soft");
 
         void Row(string[] cells, string brush)
         {
             int row = AddRow();
             for (int i = 0; i < cells.Length; i++) controllers.Children.Add(Ui.Text(cells[i], brush).Margin(0, 9, 8, 9).At(row, i));
         }
-        void Note(string text)
+        void Note(string text, string brush)
         {
-            TextBlock note = Ui.Text(text, "Attention").Margin(0, 9, 0, 9).At(AddRow(), 0);
+            TextBlock note = Ui.Text(text, brush).Margin(0, 9, 0, 9).At(AddRow(), 0);
             Grid.SetColumnSpan(note, 5);
             controllers.Children.Add(note);
         }

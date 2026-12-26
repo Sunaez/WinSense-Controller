@@ -49,11 +49,19 @@ sealed class SettingsPage : UserControl, IPage
 
         Section("Controller");
         Percent("Rumble strength", s => s.RumbleStrength, (s, v) => s with { RumbleStrength = v }, 100);
-        Target("Touchpad click", DualSenseButton.Touchpad);
-        Target("Mic button", DualSenseButton.Mic);
+        Target("Touchpad click", PadButton.Touchpad);
+        Target("Mic button", PadButton.Mic);
         LightBarRows();
+        Check("With two or more controllers, show each one's number on its lights", s => s.ShowNumbers, (s, v) => s with { ShowNumbers = v });
+        Note("A DualShock 4 uses a colour instead: blue, red, green or pink for 1 to 4. A light bar colour you chose stays.");
         List("Turn off a Bluetooth controller when idle", s => s.BluetoothIdleMinutes, (s, v) => s with { BluetoothIdleMinutes = v },
             s => [.. IdleTimes.Append(s.BluetoothIdleMinutes).Distinct().Order().Select(m => new Choice<int>(m == 0 ? "Never" : m == 60 ? "After 1 hour" : $"After {m} minutes", m))]);
+
+        Section("Battery in other apps");
+        Check("Tell Windows the battery level of Bluetooth controllers", s => s.ReportBattery, (s, v) => s with { ReportBattery = v });
+        Note("Battery apps that read it from Windows can then show it. The level changes in steps of 10%.");
+        Check("Share controllers with other apps", s => s.ShareController, (s, v) => s with { ShareController = v });
+        Note("Try this if a battery app still doesn't show your controller, or for one on a cable. Games may then see two controllers, unless HidHide hides the real one from them.");
 
         Section("Tray icon and notifications");
         Check("Open the tray icon when I sign in", s => s.OpenTrayAtSignIn, (s, v) => s with { OpenTrayAtSignIn = v });
@@ -171,7 +179,7 @@ sealed class SettingsPage : UserControl, IPage
         Line(label, box);
     }
 
-    void Target(string label, DualSenseButton button) =>
+    void Target(string label, PadButton button) =>
         List(label, s => s.Buttons[button], (s, v) => s with { Buttons = new(s.Buttons) { [button] = v } }, _ => ControllerPage.Targets);
 
     // --- Light bar ---

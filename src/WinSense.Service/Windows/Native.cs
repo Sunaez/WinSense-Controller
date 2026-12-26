@@ -79,6 +79,27 @@ static unsafe partial class Native
     [LibraryImport("cfgmgr32.dll")]
     public static partial int CM_Unregister_Notification(nint notification);
 
+    [LibraryImport("cfgmgr32.dll", EntryPoint = "CM_Locate_DevNodeW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int CM_Locate_DevNode(out uint node, string device, int flags);
+    [LibraryImport("cfgmgr32.dll")]
+    private static partial int CM_Get_Parent(out uint parent, uint node, int flags);
+    [LibraryImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_IDW")]
+    private static partial int CM_Get_Device_ID(uint node, char* buffer, int length, int flags);
+
+    /// <summary>What a device is plugged into, nearest first, as Windows device IDs. Empty if Windows won't say.</summary>
+    public static List<string> FindParents(string devicePath)
+    {
+        const int longestId = 200;
+        var found = new List<string>();
+        // \\?\hid#vid_...#instance#{interface} is the device HID\VID_...\instance.
+        int end = devicePath.LastIndexOf('#');
+        if (end < 4 || CM_Locate_DevNode(out uint node, devicePath[4..end].Replace('#', '\\'), 0) != 0) return found;
+        char* text = stackalloc char[longestId + 1];
+        while (found.Count < 8 && CM_Get_Parent(out node, node, 0) == 0 && CM_Get_Device_ID(node, text, longestId + 1, 0) == 0)
+            found.Add(new string(text));
+        return found;
+    }
+
     [LibraryImport("setupapi.dll", EntryPoint = "SetupDiGetClassDevsW", SetLastError = true)]
     private static partial nint SetupDiGetClassDevs(ref Guid guid, nint enumerator, nint parent, int flags);
     [LibraryImport("setupapi.dll", SetLastError = true)]

@@ -4,7 +4,7 @@ namespace WinSense.Core.Input;
 public struct IdleTracker
 {
     const int Jitter = 10;
-    DualSenseState reference;
+    PadState reference;
     long lastActive;
 
     public void Reset(long nowMs)
@@ -13,7 +13,7 @@ public struct IdleTracker
         reference = default;
     }
 
-    public void Update(in DualSenseState s, long nowMs)
+    public void Update(in PadState s, long nowMs)
     {
         bool moved = s.Buttons != reference.Buttons
             || Far(s.LeftX, reference.LeftX) || Far(s.LeftY, reference.LeftY)

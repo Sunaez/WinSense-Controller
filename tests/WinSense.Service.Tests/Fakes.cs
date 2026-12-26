@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using WinSense.Core.Input;
 using WinSense.Core.Logging;
 using WinSense.Core.Output;
 using WinSense.Service.Controllers;
@@ -9,21 +10,23 @@ using WinSense.Service.Windows;
 
 namespace WinSense.Service.Tests;
 
-/// <summary>Stands in for a DualSense: what the test sends is read by the service as input reports, and the other way round.</summary>
+/// <summary>Stands in for a controller: what the test sends is read by the service as input reports, and the other way round.</summary>
 sealed partial class FakePad : IDisposable
 {
     readonly NamedPipeServerStream device;
     readonly BlockingCollection<byte[]> written = [];
     readonly int outputLength;
     readonly bool bluetooth;
+    readonly PadModel model;
 
     public string Path { get; } = @"\\.\pipe\winsense-test-" + Guid.NewGuid().ToString("N");
 
     /// <param name="listen">False leaves everything the service writes unread, like a controller that has stopped answering.</param>
-    public FakePad(bool bluetooth = false, bool listen = true)
+    public FakePad(bool bluetooth = false, bool listen = true, PadModel model = PadModel.DualSense)
     {
         this.bluetooth = bluetooth;
-        outputLength = bluetooth ? 547 : 48;
+        this.model = model;
+        outputLength = bluetooth ? 547 : model == PadModel.DualShock4 ? 32 : 48;
         device = new NamedPipeServerStream(Path[9..], PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous, 0, 0);
         if (listen) new Thread(Listen) { IsBackground = true }.Start();
         else device.WaitForConnectionAsync();
@@ -50,6 +53,8 @@ sealed partial class FakePad : IDisposable
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
     }
 
+    public ulong Address { get; init; }
+
     public ManualResetEventSlim ClosedByService { get; } = new();
 
     public void Send(byte[] report)
@@ -62,13 +67,13 @@ sealed partial class FakePad : IDisposable
     /// <summary>The next report the service sent to the controller, or null if there is none in time.</summary>
     public byte[]? NextWritten(int timeoutMs = 3000) => written.TryTake(out byte[]? r, timeoutMs) ? r : null;
 
-    public OpenPad Open()
+    public OpenPad Open(bool share = false)
     {
         SafeFileHandle handle = Native.CreateFile(Path, Native.GenericRead | Native.GenericWrite, 0, 0, Native.OpenExisting, Native.FlagOverlapped, 0);
         if (handle.IsInvalid) throw new PadBlockedException("Windows would not open the DualSense.", accessDenied: false);
         uint messages = 2;
         SetNamedPipeHandleState(handle, ref messages, 0, 0);
-        return new OpenPad(handle, bluetooth, bluetooth ? 78 : 64, outputLength);
+        return new OpenPad(handle, bluetooth, bluetooth ? 78 : 64, outputLength) { Model = model, Address = Address, Shared = share };
     }
 
     [LibraryImport("kernel32.dll")]
@@ -160,9 +165,9 @@ sealed class FakeSource : IPadSource
     public volatile Exception? Refuse;
     public int Opens, Scans;
 
-    public FakePad Add(bool bluetooth = false)
+    public FakePad Add(bool bluetooth = false, ulong address = 0, PadModel model = PadModel.DualSense)
     {
-        var pad = new FakePad(bluetooth);
+        var pad = new FakePad(bluetooth, model: model) { Address = address };
         Pads[pad.Path] = pad;
         return pad;
     }
@@ -179,11 +184,11 @@ sealed class FakeSource : IPadSource
         return [.. Pads.Keys];
     }
 
-    public OpenPad? Open(string path)
+    public OpenPad? Open(string path, bool share)
     {
         Interlocked.Increment(ref Opens);
         if (Refuse is { } e) throw e;
-        return Pads.TryGetValue(path, out FakePad? pad) ? pad.Open() : throw new PadBlockedException("Gone.", false);
+        return Pads.TryGetValue(path, out FakePad? pad) ? pad.Open(share) : throw new PadBlockedException("Gone.", false);
     }
 }
 

@@ -25,11 +25,11 @@ sealed class Notices
         foreach (ControllerStatus c in pads)
         {
             if (connected.Add(c.Id) && started && settings.NotifyConnected)
-                result.Add(new("Controller connected", $"{StatusText.Connection(c)}, battery {StatusText.Battery(c)}"));
+                result.Add(new("Controller connected", $"{StatusText.Name(c, pads.Length)}, {StatusText.Connection(c)}, battery {StatusText.Battery(c)}"));
             bool draining = c.Battery == BatteryState.Discharging;
             if (draining && c.BatteryPercent <= Low)
             {
-                if (toldLow.Add(c.Id) && settings.NotifyLowBattery) result.Add(new("Controller battery is low", $"About {c.BatteryPercent}% left."));
+                if (toldLow.Add(c.Id) && settings.NotifyLowBattery) result.Add(new("Controller battery is low", $"{StatusText.Name(c, pads.Length)} has about {c.BatteryPercent}% left."));
             }
             else if (!draining || c.BatteryPercent >= Recovered) toldLow.Remove(c.Id);
         }

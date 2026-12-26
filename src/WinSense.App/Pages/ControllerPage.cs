@@ -9,13 +9,13 @@ namespace WinSense.App.Pages;
 
 sealed class ControllerPage : UserControl, IPage
 {
-    static readonly (DualSenseButton Button, string Name)[] Buttons =
+    static readonly (PadButton Button, string Name)[] Buttons =
     [
-        (DualSenseButton.Cross, "Cross"), (DualSenseButton.Circle, "Circle"), (DualSenseButton.Square, "Square"), (DualSenseButton.Triangle, "Triangle"),
-        (DualSenseButton.L1, "L1"), (DualSenseButton.R1, "R1"), (DualSenseButton.L3, "L3"), (DualSenseButton.R3, "R3"),
-        (DualSenseButton.DpadUp, "D-pad up"), (DualSenseButton.DpadDown, "D-pad down"), (DualSenseButton.DpadLeft, "D-pad left"), (DualSenseButton.DpadRight, "D-pad right"),
-        (DualSenseButton.Create, "Create"), (DualSenseButton.Options, "Options"), (DualSenseButton.PS, "PS button"),
-        (DualSenseButton.Touchpad, "Touchpad click"), (DualSenseButton.Mic, "Mic button"),
+        (PadButton.Cross, "Cross"), (PadButton.Circle, "Circle"), (PadButton.Square, "Square"), (PadButton.Triangle, "Triangle"),
+        (PadButton.L1, "L1"), (PadButton.R1, "R1"), (PadButton.L3, "L3"), (PadButton.R3, "R3"),
+        (PadButton.DpadUp, "D-pad up"), (PadButton.DpadDown, "D-pad down"), (PadButton.DpadLeft, "D-pad left"), (PadButton.DpadRight, "D-pad right"),
+        (PadButton.Create, "Create / Share"), (PadButton.Options, "Options"), (PadButton.PS, "PS button"),
+        (PadButton.Touchpad, "Touchpad click"), (PadButton.Mic, "Mic button"),
     ];
 
     internal static readonly Choice<XboxButton>[] Targets =
@@ -34,7 +34,7 @@ sealed class ControllerPage : UserControl, IPage
     readonly TextBlock hint = Ui.Text("", "Soft"), rumbleResult = Ui.Announced(), saved = Ui.Announced();
     readonly ComboBox which = new ComboBox { Visibility = Visibility.Collapsed }.Named("Controller to show");
     readonly Button rumble, reset;
-    readonly Dictionary<DualSenseButton, Row> rows = [];
+    readonly Dictionary<PadButton, Row> rows = [];
     readonly StackPanel list = new();
     uint pressed;
     bool shown, filling;
@@ -92,7 +92,7 @@ sealed class ControllerPage : UserControl, IPage
         Update();
     }
 
-    Border MakeRow(DualSenseButton button, string name)
+    Border MakeRow(PadButton button, string name)
     {
         TextBlock text = Ui.Text(name);
         text.VerticalAlignment = VerticalAlignment.Center;
@@ -160,7 +160,7 @@ sealed class ControllerPage : UserControl, IPage
     void Update()
     {
         ControllerStatus[] all = model.Status?.Controllers ?? [];
-        var choices = all.Select(c => new Choice<int>($"Controller {c.Id}, {StatusText.Connection(c)}", c.Id)).ToArray();
+        var choices = all.Select(c => new Choice<int>($"{StatusText.Name(c, all.Length)}, {StatusText.Connection(c)}", c.Id)).ToArray();
         ControllerStatus? chosen = Chosen;
         filling = true;
         if (which.ItemsSource is not Choice<int>[] old || !old.SequenceEqual(choices)) which.ItemsSource = choices;
@@ -168,6 +168,7 @@ sealed class ControllerPage : UserControl, IPage
         which.Visibility = all.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
         filling = false;
 
+        pad.Model = chosen?.Model ?? PadModel.DualSense;
         rumble.IsEnabled = chosen is { RumbleAvailable: true };
         hint.Text = chosen is not null ? "Press a button on the controller to find it in the list."
             : !model.Known ? ""

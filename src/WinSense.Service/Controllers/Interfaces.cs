@@ -1,4 +1,5 @@
 using Microsoft.Win32.SafeHandles;
+using WinSense.Core.Input;
 using WinSense.Core.Output;
 
 namespace WinSense.Service.Controllers;
@@ -35,14 +36,17 @@ interface IPadSource
     List<string> FindPads();
 
     /// <summary>Null if the device isn't the gamepad part of the controller.</summary>
+    /// <param name="share">Let other programs use it too.</param>
     /// <exception cref="PadBlockedException">Windows wouldn't open it.</exception>
-    OpenPad? Open(string path);
+    OpenPad? Open(string path, bool share);
 }
 
 sealed record OpenPad(SafeFileHandle Handle, bool Bluetooth, int InputLength, int OutputLength) : IDisposable
 {
-    public bool IsEdge { get; init; }
-    /// <summary>Another program has it open too, so games may see two controllers.</summary>
+    public PadModel Model { get; init; }
+    /// <summary>The same over USB and Bluetooth, and 0 if it isn't known. Never log this: it identifies the controller.</summary>
+    public ulong Address { get; init; }
+    /// <summary>Other programs can use it too, so games may see two controllers.</summary>
     public bool Shared { get; init; }
     /// <summary>Input only, so no rumble or light bar.</summary>
     public bool ReadOnly { get; init; }

@@ -19,7 +19,7 @@ public class ProtocolTests
         Request? got = Protocol.ParseRequest(await Unframe(Protocol.Encode(sent)), out string error);
         Assert.Equal("", error);
         Assert.Equal((42, RequestType.SetSettings, 30), (got!.Id, got.Type, got.Settings!.RumbleStrength));
-        Assert.Equal(XboxButton.A, got.Settings.Buttons[DualSenseButton.Cross]);
+        Assert.Equal(XboxButton.A, got.Settings.Buttons[PadButton.Cross]);
     }
 
     [Fact]
@@ -31,7 +31,7 @@ public class ProtocolTests
             Status = new StatusReport
             {
                 State = ServiceState.Blocked, BlockedBy = "HidHide", Version = "1.2.3",
-                Controllers = [new ControllerStatus { Id = 2, IsEdge = true, Connection = ConnectionType.Bluetooth, Battery = BatteryState.Charging, BatteryPercent = 45, ConnectedSeconds = 90 }],
+                Controllers = [new ControllerStatus { Id = 2, Model = PadModel.DualShock4, Connection = ConnectionType.Bluetooth, Battery = BatteryState.Charging, BatteryPercent = 45, ConnectedSeconds = 90 }],
             },
         };
         Response got = Protocol.ParseResponse(await Unframe(Protocol.Encode(sent)));

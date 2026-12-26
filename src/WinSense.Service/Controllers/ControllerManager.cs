@@ -6,7 +6,7 @@ using WinSense.Core.Output;
 namespace WinSense.Service.Controllers;
 
 /// <summary>
-/// Keeps one session running for every DualSense present. All starting and stopping happens on its own thread;
+/// Keeps one session running for every controller present. All starting and stopping happens on its own thread;
 /// everything else only leaves a request and wakes that thread.
 /// </summary>
 sealed class ControllerManager
@@ -32,10 +32,14 @@ sealed class ControllerManager
     readonly Dictionary<string, ControllerSession> sessions = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, Failure> failures = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> ignored = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, (ulong Address, bool Bluetooth)> duplicates = new(StringComparer.OrdinalIgnoreCase);
     bool driverInstalled = true;
     readonly AutoResetEvent sessionEnded = new(false);
     readonly int eagerMs;
     long eagerUntil; // guarded by gate
+
+    /// <summary>Set to have the battery levels of Bluetooth controllers passed on.</summary>
+    public BatteryReporter? Batteries { get; init; }
 
     /// <summary>True once Windows tells us about new devices, which makes constant looking unnecessary.</summary>
     public volatile bool ArrivalsReported;
@@ -83,6 +87,7 @@ sealed class ControllerManager
     {
         lock (gate)
         {
+            reconnect |= settings.ShareController != value.ShareController; // only takes effect when opening
             settings = value;
             this.offUntilRestart = offUntilRestart;
             UpdateOptions();
@@ -132,7 +137,7 @@ sealed class ControllerManager
 
     public bool TestRumble(int id) => Find(id)?.TestRumble() ?? false;
 
-    public bool TryGetLive(int id, out DualSenseState live)
+    public bool TryGetLive(int id, out PadState live)
     {
         live = default;
         return Find(id)?.TryGetLive(out live) ?? false;
@@ -176,7 +181,32 @@ sealed class ControllerManager
     {
         InputProfile profile = locked && settings.StandardLayoutWhenLocked ? InputProfile.Standard : new InputProfile(settings);
         options = new PadOptions(profile, settings.RumbleStrength, settings.LightBar, settings.BluetoothIdleMinutes);
-        foreach (ControllerSession s in sessions.Values) s.SetOptions(options);
+        foreach (ControllerSession s in sessions.Values) s.SetOptions(options with { Number = NumberFor(s) });
+    }
+
+    // Call while holding the gate. A single controller needs no number, so its lights stay as they are.
+    int NumberFor(ControllerSession session) =>
+        settings.ShowNumbers && sessions.Values.Count(s => s.State == SessionState.Working) > 1 ? session.Id : 0;
+
+    void UpdateNumbers()
+    {
+        lock (gate)
+            foreach (ControllerSession s in sessions.Values)
+                if (s.Number != NumberFor(s)) s.SetOptions(options with { Number = NumberFor(s) });
+    }
+
+    void UpdateBatteries()
+    {
+        if (Batteries is null) return;
+        var levels = new Dictionary<ulong, int>();
+        lock (gate)
+        {
+            foreach (ControllerSession s in sessions.Values)
+                if (settings.ReportBattery && s.GetStatus() is { Battery: BatteryState.Discharging or BatteryState.Charging or BatteryState.Full } status
+                    && s.Identity is { Bluetooth: true, Address: not 0 } pad)
+                    levels[pad.Address] = status.BatteryPercent;
+        }
+        Batteries.Update(levels);
     }
 
     void Watch()
@@ -204,6 +234,8 @@ sealed class ControllerManager
             {
                 if (!on || again) StopAll();
                 if (on) Scan();
+                UpdateNumbers();
+                UpdateBatteries();
             }
             catch (Exception e) { services.Log.Error("Problem while looking for controllers: " + e.Message); }
 
@@ -211,6 +243,8 @@ sealed class ControllerManager
             timeout = on ? NextScan() : Timeout.Infinite;
         }
         StopAll();
+        UpdateBatteries();
+        Batteries?.Finish(1000);
     }
 
     // Looking costs power, so only look every second while something may be missed or needs another try.
@@ -219,7 +253,7 @@ sealed class ControllerManager
         lock (gate)
         {
             bool eager = !ArrivalsReported || Environment.TickCount64 < eagerUntil
-                || failures.Count > 0 || sessions.Values.Any(s => s.State != SessionState.Working);
+                || failures.Count > 0 || sessions.Values.Any(s => s.State != SessionState.Working || s.Number != NumberFor(s));
             return eager ? RetryMs : QuietMs;
         }
     }
@@ -235,6 +269,7 @@ sealed class ControllerManager
             sessions.Clear();
             failures.Clear();
             ignored.Clear();
+            duplicates.Clear();
         }
     }
 
@@ -247,19 +282,23 @@ sealed class ControllerManager
         }
 
         List<string> present = services.Pads.FindPads();
-        // Without the driver there is nothing to do, so leave the DualSense alone to behave normally.
+        // Without the driver there is nothing to do, so leave the controllers alone to behave normally.
         CheckDriver();
         lock (gate)
         {
             foreach (string gone in failures.Keys.Except(present, StringComparer.OrdinalIgnoreCase).ToArray()) failures.Remove(gone);
             ignored.IntersectWith(present);
+            foreach (string gone in duplicates.Keys.Except(present, StringComparer.OrdinalIgnoreCase).ToArray()) duplicates.Remove(gone);
             if (!driverInstalled) return;
             foreach (string path in present)
             {
                 if (sessions.Count >= Protocol.MaxControllers) break;
                 if (sessions.ContainsKey(path) || ignored.Contains(path)) continue;
+                // The other connection takes over once the one in use has ended.
+                if (duplicates.TryGetValue(path, out var pad) && services.Connected.IsUsedOtherwise(pad.Address, pad.Bluetooth)) continue;
+                duplicates.Remove(path);
                 int id = Enumerable.Range(1, Protocol.MaxControllers).First(n => sessions.Values.All(s => s.Id != n));
-                sessions[path] = new ControllerSession(id, path, options, services, () => sessionEnded.Set());
+                sessions[path] = new ControllerSession(id, path, settings.ShareController, options, services, () => sessionEnded.Set());
             }
         }
     }
@@ -303,6 +342,7 @@ sealed class ControllerManager
             if (failure is null) failures.Remove(path);
             else failures[path] = failure;
             if (session.State == SessionState.NotAGamepad) ignored.Add(path);
+            if (session.State == SessionState.Duplicate) duplicates[path] = session.Identity;
             sessions.Remove(path);
             session.Dispose();
         }

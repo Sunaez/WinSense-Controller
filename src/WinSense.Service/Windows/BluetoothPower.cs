@@ -10,9 +10,8 @@ static unsafe partial class BluetoothPower
 
     public static bool TurnOff(SafeFileHandle pad)
     {
-        char* text = stackalloc char[128];
-        if (!Native.HidD_GetSerialNumberString(pad, text, 126 * sizeof(char))) return false;
-        if (!TryParseAddress(new string(text), out ulong address)) return false;
+        ulong address = Address(pad);
+        if (address == 0) return false;
 
         int parameters = sizeof(int);
         nint search = BluetoothFindFirstRadio(&parameters, out nint radio);
@@ -30,6 +29,13 @@ static unsafe partial class BluetoothPower
             return done;
         }
         finally { BluetoothFindRadioClose(search); }
+    }
+
+    /// <summary>0 if it isn't known. Never log this: it identifies the controller.</summary>
+    public static ulong Address(SafeFileHandle pad)
+    {
+        char* text = stackalloc char[128];
+        return Native.HidD_GetSerialNumberString(pad, text, 126 * sizeof(char)) && TryParseAddress(new string(text), out ulong address) ? address : 0;
     }
 
     /// <summary>The serial number of a Bluetooth controller is its address, as 12 hex digits with or without separators.</summary>
