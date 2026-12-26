@@ -32,6 +32,7 @@ sealed class ControllersPage : UserControl, IPage
     readonly TextBlock addProblem = Ui.Announced("Attention");
     readonly PadPanel panel = new();
     readonly Border settings;
+    readonly Grid halves = new();
     int chosen = 1;
     string? shownKey = "";
     PadButton? editing;
@@ -83,7 +84,6 @@ sealed class ControllersPage : UserControl, IPage
         left.Children.Add(editor.Margin(0, 8));
         left.Children.Add(resetButtons.Margin(0, 10));
 
-        var halves = new Grid();
         halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
         halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 460 });
         ScrollViewer leftScroll = Scrolling(left);
@@ -157,7 +157,6 @@ sealed class ControllersPage : UserControl, IPage
         steps.Visibility = canAdd && (stepsAsked || c is null) ? Visibility.Visible : Visibility.Collapsed;
 
         map.View.Model = c?.Model ?? PadModel.DualSense;
-        map.View.Colour = GamepadView.ColourOf(c?.Id ?? 1);
         map.View.Number = numbered && model.Settings is { ShowNumbers: true } ? c!.Id : 0;
         map.Opacity = c is null ? 0.6 : 1;
         panel.ShowConnection(c);
@@ -198,7 +197,7 @@ sealed class ControllersPage : UserControl, IPage
 
     Tile MakeTile(int id)
     {
-        var view = new GamepadView { Colour = GamepadView.ColourOf(id), Light = GamepadView.ColourOf(id), Height = TileHeight };
+        var view = new GamepadView { Height = TileHeight };
         TextBlock name = Ui.Text(""), detail = Ui.Text("", "Soft", 12);
         name.FontWeight = FontWeights.SemiBold;
         name.TextAlignment = detail.TextAlignment = TextAlignment.Center;
@@ -206,7 +205,7 @@ sealed class ControllersPage : UserControl, IPage
         inside.Children.Add(view);
         inside.Children.Add(name.Margin(0, 8));
         inside.Children.Add(detail);
-        var button = new RadioButton { Content = inside, GroupName = "Connected", Tag = GamepadView.ColourOf(id), Style = (Style)Application.Current.Resources["Tile"] };
+        var button = new RadioButton { Content = inside, GroupName = "Connected", Style = (Style)Application.Current.Resources["Tile"] };
         button.Checked += (_, _) =>
         {
             if (chosen == id) return;
@@ -247,8 +246,21 @@ sealed class ControllersPage : UserControl, IPage
         target.IsDropDownOpen = true;
     }
 
+    /// <summary>Everything about a controller has the colour chosen for it, down to the outline of a button under the mouse.</summary>
+    void ShowColours()
+    {
+        foreach (ControllerStatus c in Connected)
+        {
+            if (!tiles.TryGetValue(c.Id, out Tile? t)) continue;
+            t.Button.Tag = t.View.Colour = Palette.Accent(c.Id, model.Settings?.For(c.Key));
+        }
+        Brush colour = map.View.Colour = Palette.Accent(Chosen?.Id ?? 1, Current);
+        if (halves.Resources["Accent"] != colour) halves.Resources["Accent"] = colour;
+    }
+
     void ShowSettings(bool other)
     {
+        ShowColours();
         bool has = Current is not null;
         settings.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
         if (Current is { } p)
@@ -256,7 +268,6 @@ sealed class ControllersPage : UserControl, IPage
             HashSet<PadButton> changed = [.. p.Buttons.Where(b => b.Value != Standard[b.Key]).Select(b => b.Key)];
             if (!changed.SetEquals(map.View.Changed)) map.View.Changed = changed;
             resetButtons.Visibility = changed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            map.View.Light = p.LightBar.Change ? new SolidColorBrush(Color.FromRgb(p.LightBar.Red, p.LightBar.Green, p.LightBar.Blue)) : map.View.Colour;
             panel.Show(p, map.View.Colour, other);
             if (editing is { } b)
             {

@@ -21,7 +21,7 @@ sealed class StatusMark : FrameworkElement
         Brush colour = Ui.Brush(mark switch
         {
             Mark.Working => "Good",
-            Mark.Waiting => "Accent",
+            Mark.Waiting => "Ready",
             Mark.Off => "Soft",
             Mark.Attention => "Attention",
             _ => "Bad",

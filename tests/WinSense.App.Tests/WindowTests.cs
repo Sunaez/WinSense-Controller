@@ -444,4 +444,69 @@ public class WindowTests
             return Task.CompletedTask;
         });
     }
+
+    static Color Colour(object brush) => ((SolidColorBrush)brush).Color;
+    static Color Rgb(uint c) => Color.FromRgb((byte)(c >> 16), (byte)(c >> 8), (byte)c);
+
+    [Fact]
+    public async Task The_window_has_the_colour_of_controller_1_and_each_section_that_of_its_controller()
+    {
+        static Func<PadSettings, PadSettings> Light(byte r, byte g, byte b) => p => p with { LightBar = new LightBar { Change = true, Red = r, Green = g, Blue = b } };
+        Color green = Rgb(0x00FF00), orange = Rgb(0xFF5000), pink = Rgb(0xF49AD8);
+        var service = new FakeService { Status = Make("four-controllers") };
+        service.Settings = service.Settings.With("0000000000000001", Light(0, 255, 0)).With("0000000000000002", Light(255, 80, 0));
+        await Run(service, async w =>
+        {
+            RadioButton[] tiles = [.. All<RadioButton>(w).Where(r => r.GroupName == "Connected")];
+            GamepadView large = All<PadMap>(w).Single().View;
+            CheckBox turbo = All<CheckBox>(w).Single(c => AutomationProperties.GetName(c).StartsWith("Turbo"));
+            Color Box(CheckBox c) => Colour(All<Border>(c).First().Background);
+            Assert.Equal([green, orange, Rgb(0x5FD3A0), pink], tiles.Select(t => Colour(t.Tag)));
+            Assert.Equal((green, green, green), (Colour(w.FindResource("Accent")), Colour(large.Colour), Box(turbo)));
+
+            tiles[1].IsChecked = true;
+            service.Send(Pressed(1, PadButton.Cross), Pressed(2, PadButton.Cross, PadButton.R1));
+            await Settle();
+            Assert.Equal((orange, orange, orange), (Colour(All<GamepadView>(tiles[1]).Single().Colour), Colour(large.Colour), Box(turbo)));
+            Assert.Equal((green, orange), (Colour(w.FindResource("Accent")), Colour(turbo.FindResource("Accent"))));
+            w.Activate();
+            Named<Slider>(w, "Left stick dead zone").Focus();
+            await Settle();
+            Picture(w, "colours-second");
+
+            // Choosing another colour shows at once, everywhere it belongs.
+            Named<ComboBox>(w, "Light bar colour").SelectedIndex = 8; // purple, which is too dark for text as it is
+            await Settle();
+            Color purple = Colour(large.Colour);
+            Assert.Equal((purple, purple, green), (Box(turbo), Colour(tiles[1].Tag), Colour(w.FindResource("Accent"))));
+            Assert.NotEqual(orange, purple);
+            tiles[0].IsChecked = true;
+            Named<ComboBox>(w, "Light bar colour").SelectedIndex = 1; // blue
+            await Settle();
+            Color blue = Colour(large.Colour);
+            Assert.Equal(blue, Colour(w.FindResource("Accent")));
+            Picture(w, "colours-blue");
+            w.Show(1);
+            await Settle();
+            Assert.Equal(Colour(large.Colour), Box(All<CheckBox>(w).First(c => c.IsChecked == true)));
+            Picture(w, "colours-settings");
+
+            // Controller 1 is gone, but the window doesn't change colour for that.
+            service.Status = service.Status! with { Controllers = [.. service.Status.Controllers.Skip(1)] };
+            await Settle(1300);
+            Assert.Equal(blue, Colour(w.FindResource("Accent")));
+        });
+    }
+
+    [Fact]
+    public void Every_chosen_colour_can_be_seen_and_readable_ones_stay_the_same()
+    {
+        foreach (uint c in new uint[] { 0x00FF00, 0xFFC000, 0xFFFFFF, 0x00A0FF }) Assert.Equal(c, Palette.Readable(c));
+        for (uint r = 0; r <= 255; r += 51)
+            for (uint g = 0; g <= 255; g += 51)
+                for (uint b = 0; b <= 255; b += 51)
+                    Assert.True(Palette.Luminance(Palette.Readable(r << 16 | g << 8 | b)) >= Palette.Enough, $"{r},{g},{b}");
+        uint blue = Palette.Readable(0x0000FF);
+        Assert.True((blue & 255) > 240 && (blue >> 8 & 255) > (blue >> 16 & 255), $"{blue:X6} isn't blue any more.");
+    }
 }

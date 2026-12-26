@@ -8,7 +8,7 @@ sealed class StickScope : FrameworkElement
 {
     byte x = 128, y = 128;
     int deadZone;
-    Brush colour = GamepadView.ColourOf(1);
+    Brush colour = Palette.Accent(1, null);
 
     public StickScope() => (Width, Height, HorizontalAlignment) = (92, 92, HorizontalAlignment.Left);
 
@@ -41,7 +41,7 @@ sealed class TriggerScope : FrameworkElement
 {
     byte value;
     int deadZone, full = 100;
-    Brush colour = GamepadView.ColourOf(1);
+    Brush colour = Palette.Accent(1, null);
 
     public TriggerScope() => Height = 18;
 

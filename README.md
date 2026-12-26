@@ -4,7 +4,7 @@ Makes a DualSense, DualSense Edge or DualShock 4 act as an Xbox 360 controller o
 
 ## Install, update or repair
 
-Download [`WinSenseController-Setup.exe`](download/WinSenseController-Setup.exe) (version 0.6.0) and run it. The page before **Install** lists everything it will change.
+Download [`WinSenseController-Setup.exe`](download/WinSenseController-Setup.exe) (version 0.6.1) and run it. The page before **Install** lists everything it will change.
 
 - A newer setup file replaces the installed version and keeps your settings. The same version repairs it. An older one changes nothing.
 - The old version is only removed once the new service is running. If it doesn't start, the old one is put back.
@@ -21,6 +21,7 @@ Open **WinSenseController** from the Start menu or the tray icon. Right-click th
 ![Controllers page with four controllers](docs/screenshots/controllers.png)
 
 - **Controllers:** every connected controller is at the top and moves as you use it, whether it's selected or not. Select one to see it large and change its settings.
+- **Colours:** each controller appears in the colour you chose for its light bar, and the rest of the window has the colour of controller 1. Dark colours are lightened so you can still see them.
 - **Buttons:** point at a button on the drawing to see what it does, and click it to change it. On a DualSense, the left and right side of the touchpad can do different things. The lock screen keeps the standard layout, so a change can't lock you out.
 - **Everything else about a controller** is next to the drawing: dead zones, hair triggers, inverted or swapped sticks, turbo, rumble, light bar, and turning it off when it isn't used.
 - **Settings:** what concerns the PC. When it starts working, the battery level in other apps, notifications, and a warning when a game you list starts.
@@ -67,7 +68,7 @@ This program keeps the real controller to itself, so games don't see two. That a
 
 - **On a real Windows 11 laptop:** version 0.5.0 works with a DualSense, and BatteryHub shows its battery level. The lock screen after a restart was checked with version 0.3.0.
 - **Not confirmed on real hardware yet:** the DualShock 4, several controllers at once, and the battery level of a controller on a cable.
-- **So far only tested with automated tests and simulated Windows:** everything new in 0.6.0, which is the new window and separate settings for everything on each controller.
+- **So far only tested with automated tests and simulated Windows:** everything new in 0.6.0 and 0.6.1, which is the new window, its colours, and separate settings for everything on each controller.
 
 ## Going back to the prototype
 

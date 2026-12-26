@@ -8,21 +8,9 @@ namespace WinSense.App;
 /// <summary>A drawing of a controller that moves and lights up as the real one is used.</summary>
 sealed class GamepadView : FrameworkElement
 {
-    /// <summary>One for each controller number, so they are easy to tell apart. The same order as the lights use.</summary>
-    static readonly Brush[] Colours = [Solid(0x6EA8FE), Solid(0xFF8A8A), Solid(0x5FD3A0), Solid(0xF49AD8)];
-
-    public static Brush ColourOf(int number) => Colours[(Math.Max(number, 1) - 1) & 3];
-
-    static Brush Solid(uint rgb)
-    {
-        var b = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
-        b.Freeze();
-        return b;
-    }
-
     PadModel model;
     LiveInput? input;
-    Brush colour = Colours[0], light = Colours[0];
+    Brush colour = Palette.Accent(1, null);
     int number;
     PadButton? pointed;
     IReadOnlySet<PadButton> changed = new HashSet<PadButton>();
@@ -31,10 +19,8 @@ sealed class GamepadView : FrameworkElement
     public PadModel Model { get => model; set => Set(ref model, value); }
     /// <summary>Null when there is nothing to show.</summary>
     public LiveInput? Input { get => input; set => Set(ref input, value); }
-    /// <summary>What lights up when it is used.</summary>
+    /// <summary>The light bar beside the touchpad, and whatever is being used.</summary>
     public Brush Colour { get => colour; set => Set(ref colour, value); }
-    /// <summary>The light bar beside the touchpad.</summary>
-    public Brush Light { get => light; set => Set(ref light, value); }
     /// <summary>Shown the way the controller does it, on the small lights below the touchpad. 0 for none.</summary>
     public int Number { get => number; set => Set(ref number, value); }
     /// <summary>The button the mouse or the keyboard is on.</summary>
@@ -93,7 +79,7 @@ sealed class GamepadView : FrameworkElement
         TouchpadSide(PadButton.TouchpadLeft, Pressed(PadButton.TouchpadLeft) || Pressed(PadButton.Touchpad), 132, one ? 136 : 68);
         if (!one) TouchpadSide(PadButton.TouchpadRight, Pressed(PadButton.TouchpadRight), 200, 68);
         if (!one) dc.DrawLine(new Pen(Ui.Brush("Line"), thin), new Point(200, 60), new Point(200, 122));
-        var glow = new Pen(light, thin * 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        var glow = new Pen(colour, thin * 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
         dc.DrawGeometry(null, glow, PadShapes.LightLeft);
         dc.DrawGeometry(null, glow, PadShapes.LightRight);
         if (number is >= 1 and <= 4 && model != PadModel.DualShock4)
