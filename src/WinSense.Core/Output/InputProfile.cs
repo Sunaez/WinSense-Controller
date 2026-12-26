@@ -17,15 +17,17 @@ public sealed class InputProfile
     readonly int leftStick, rightStick, leftTrigger, rightTrigger, fullPress;
     readonly bool invertLeft, invertRight, swap;
 
-    public InputProfile(Settings settings)
+    /// <param name="key">The controller it is for, see <see cref="PadKey"/>.</param>
+    public InputProfile(Settings settings, string? key = null)
     {
+        PadTuning tuning = settings.TuningFor(key);
         foreach (var (button, target) in settings.Buttons)
             if ((uint)button < targets.Length) targets[(int)button] = XboxState.BitFor(target);
-        leftStick = settings.LeftStickDeadZone;
-        rightStick = settings.RightStickDeadZone;
-        leftTrigger = settings.LeftTriggerDeadZone;
-        rightTrigger = settings.RightTriggerDeadZone;
-        fullPress = settings.TriggerFullPress;
+        leftStick = tuning.LeftStickDeadZone;
+        rightStick = tuning.RightStickDeadZone;
+        leftTrigger = tuning.LeftTriggerDeadZone;
+        rightTrigger = tuning.RightTriggerDeadZone;
+        fullPress = tuning.TriggerFullPress;
         invertLeft = settings.InvertLeftStick;
         invertRight = settings.InvertRightStick;
         swap = settings.SwapSticks;

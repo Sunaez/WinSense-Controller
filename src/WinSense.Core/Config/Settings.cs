@@ -16,12 +16,17 @@ public sealed record Settings
     /// <summary>False after a plain "Turn off", and stays false over a restart. Only the on/off message changes it.</summary>
     public bool Enabled { get; set; } = true;
 
+    // These five are for every controller without an entry in Controllers.
     public int LeftStickDeadZone { get; set; }
     public int RightStickDeadZone { get; set; }
     public int LeftTriggerDeadZone { get; set; }
     public int RightTriggerDeadZone { get; set; }
     /// <summary>How far a trigger must be pulled, in percent, to count as fully pressed. 100 is normal, less is a hair trigger.</summary>
     public int TriggerFullPress { get; set; } = 100;
+
+    /// <summary>Controllers with their own dead zones and trigger response, by <see cref="PadKey"/>.</summary>
+    public Dictionary<string, PadTuning> Controllers { get; set; } = [];
+
     public bool InvertLeftStick { get; set; }
     public bool InvertRightStick { get; set; }
     public bool SwapSticks { get; set; }
@@ -38,7 +43,10 @@ public sealed record Settings
     /// <summary>With two or more controllers, show each one's number on its lights.</summary>
     public bool ShowNumbers { get; set; } = true;
 
-    /// <summary>Tell Windows the battery level of Bluetooth controllers, for apps that show the batteries of all devices.</summary>
+    /// <summary>Holding PS and pulling a trigger chooses its turbo speed. Never at the lock screen.</summary>
+    public bool Turbo { get; set; } = true;
+
+    /// <summary>Tell Windows the battery level of the controllers, for apps that show the batteries of all devices.</summary>
     public bool ReportBattery { get; set; } = true;
 
     /// <summary>Let other programs use the controller too. Battery apps can then read it, but games may see two controllers.</summary>
@@ -57,6 +65,28 @@ public sealed record Settings
 
     /// <summary>Program file names, such as "game.exe". They are only compared with running programs, never opened or run.</summary>
     public string[] WarnGames { get; set; } = [];
+
+    public bool HasOwnTuning(string? key) => key is not null && Controllers.ContainsKey(key);
+
+    /// <summary>What applies to a controller. Null means one without its own settings.</summary>
+    public PadTuning TuningFor(string? key) => key is not null && Controllers.TryGetValue(key, out PadTuning? own) ? own : new PadTuning
+    {
+        LeftStickDeadZone = LeftStickDeadZone, RightStickDeadZone = RightStickDeadZone,
+        LeftTriggerDeadZone = LeftTriggerDeadZone, RightTriggerDeadZone = RightTriggerDeadZone, TriggerFullPress = TriggerFullPress,
+    };
+
+    public Settings WithTuning(string? key, PadTuning t) => key is not null ? this with { Controllers = new(Controllers) { [key] = t } } : this with
+    {
+        LeftStickDeadZone = t.LeftStickDeadZone, RightStickDeadZone = t.RightStickDeadZone,
+        LeftTriggerDeadZone = t.LeftTriggerDeadZone, RightTriggerDeadZone = t.RightTriggerDeadZone, TriggerFullPress = t.TriggerFullPress,
+    };
+
+    public Settings WithoutTuning(string key)
+    {
+        var rest = new Dictionary<string, PadTuning>(Controllers);
+        rest.Remove(key);
+        return this with { Controllers = rest };
+    }
 
     public static Dictionary<PadButton, XboxButton> StandardButtons() => new()
     {
@@ -77,6 +107,8 @@ public sealed record Settings
         [PadButton.PS] = XboxButton.Xbox,
         [PadButton.Touchpad] = XboxButton.View,
         [PadButton.Mic] = XboxButton.None,
+        [PadButton.TouchpadLeft] = XboxButton.View,
+        [PadButton.TouchpadRight] = XboxButton.View,
     };
 }
 

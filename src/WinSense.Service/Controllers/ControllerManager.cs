@@ -11,7 +11,7 @@ namespace WinSense.Service.Controllers;
 /// </summary>
 sealed class ControllerManager
 {
-    const int RetryMs = 1000, QuietMs = 30_000, LogAgainMs = 60_000, NameBlockerAgainMs = 10_000;
+    const int RetryMs = 1000, QuietMs = 30_000, LogAgainMs = 60_000, NameBlockerAgainMs = 10_000, SettleSeconds = 10;
 
     sealed record Failure(SessionState State, string Message, string? BlockedBy, long LoggedAt, long NamedAt);
 
@@ -24,7 +24,6 @@ sealed class ControllerManager
 
     // Requests, guarded by gate.
     Settings settings;
-    PadOptions options = PadOptions.Default;
     bool offUntilRestart, locked = true, reconnect, held;
     List<TaskCompletionSource> waiting = [];
 
@@ -38,7 +37,7 @@ sealed class ControllerManager
     readonly int eagerMs;
     long eagerUntil; // guarded by gate
 
-    /// <summary>Set to have the battery levels of Bluetooth controllers passed on.</summary>
+    /// <summary>Set to have the battery levels passed on.</summary>
     public BatteryReporter? Batteries { get; init; }
 
     /// <summary>True once Windows tells us about new devices, which makes constant looking unnecessary.</summary>
@@ -179,9 +178,26 @@ sealed class ControllerManager
     // Call while holding the gate.
     void UpdateOptions()
     {
-        InputProfile profile = locked && settings.StandardLayoutWhenLocked ? InputProfile.Standard : new InputProfile(settings);
-        options = new PadOptions(profile, settings.RumbleStrength, settings.LightBar, settings.BluetoothIdleMinutes);
-        foreach (ControllerSession s in sessions.Values) s.SetOptions(options with { Number = NumberFor(s) });
+        foreach (ControllerSession s in sessions.Values) s.SetOptions(OptionsFor(s));
+    }
+
+    // Call while holding the gate.
+    PadOptions OptionsFor(ControllerSession session) => OptionsFor(session.Key, NumberFor(session));
+
+    PadOptions OptionsFor(string? key, int number)
+    {
+        InputProfile profile = locked && settings.StandardLayoutWhenLocked ? InputProfile.Standard : new InputProfile(settings, key);
+        return new PadOptions(profile, settings.RumbleStrength, settings.LightBar, settings.BluetoothIdleMinutes)
+        {
+            Number = number,
+            Turbo = settings.Turbo && !locked, // it could get in the way of a PIN
+        };
+    }
+
+    // From a session's own thread, once it knows which controller it has. The gate keeps this in order with changed settings.
+    void OnIdentified(ControllerSession session)
+    {
+        lock (gate) session.SetOptions(OptionsFor(session));
     }
 
     // Call while holding the gate. A single controller needs no number, so its lights stay as they are.
@@ -192,19 +208,19 @@ sealed class ControllerManager
     {
         lock (gate)
             foreach (ControllerSession s in sessions.Values)
-                if (s.Number != NumberFor(s)) s.SetOptions(options with { Number = NumberFor(s) });
+                if (s.Number != NumberFor(s)) s.SetOptions(OptionsFor(s));
     }
 
     void UpdateBatteries()
     {
         if (Batteries is null) return;
-        var levels = new Dictionary<ulong, int>();
+        var levels = new Dictionary<BatteryPlace, int>();
         lock (gate)
         {
             foreach (ControllerSession s in sessions.Values)
                 if (settings.ReportBattery && s.GetStatus() is { Battery: BatteryState.Discharging or BatteryState.Charging or BatteryState.Full } status
-                    && s.Identity is { Bluetooth: true, Address: not 0 } pad)
-                    levels[pad.Address] = status.BatteryPercent;
+                    && s.Place is { Address: not 0 } or { UsbDevice: not null })
+                    levels[s.Place] = status.BatteryPercent;
         }
         Batteries.Update(levels);
     }
@@ -253,7 +269,8 @@ sealed class ControllerManager
         lock (gate)
         {
             bool eager = !ArrivalsReported || Environment.TickCount64 < eagerUntil
-                || failures.Count > 0 || sessions.Values.Any(s => s.State != SessionState.Working || s.Number != NumberFor(s));
+                || failures.Count > 0 || sessions.Values.Any(s => s.State != SessionState.Working || s.Number != NumberFor(s)
+                    || s.GetStatus() is { ConnectedSeconds: < SettleSeconds }); // so its battery level is passed on soon
             return eager ? RetryMs : QuietMs;
         }
     }
@@ -298,7 +315,7 @@ sealed class ControllerManager
                 if (duplicates.TryGetValue(path, out var pad) && services.Connected.IsUsedOtherwise(pad.Address, pad.Bluetooth)) continue;
                 duplicates.Remove(path);
                 int id = Enumerable.Range(1, Protocol.MaxControllers).First(n => sessions.Values.All(s => s.Id != n));
-                sessions[path] = new ControllerSession(id, path, settings.ShareController, options, services, () => sessionEnded.Set());
+                sessions[path] = new ControllerSession(id, path, settings.ShareController, OptionsFor(null, 0), services, OnIdentified, () => sessionEnded.Set());
             }
         }
     }

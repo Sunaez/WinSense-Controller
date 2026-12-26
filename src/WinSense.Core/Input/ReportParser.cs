@@ -20,7 +20,7 @@ public static class ReportParser
         battery = Battery.Unknown;
         if (report.IsEmpty) return false;
 
-        bool ds4 = model == PadModel.DualShock4;
+        bool ds4 = model == PadModel.DualShock4, basic = bluetooth && report[0] == 0x01;
         int sticks, buttons, triggers, batteryAt, needed;
         switch (report[0], bluetooth, ds4)
         {
@@ -54,13 +54,28 @@ public static class ReportParser
         pressed |= Bit(b, 0x40, PadButton.L3);
         pressed |= Bit(b, 0x80, PadButton.R3);
         pressed |= Bit(c, 0x01, PadButton.PS);
-        pressed |= Bit(c, 0x02, PadButton.Touchpad);
+        if ((c & 0x02) != 0) pressed |= ds4 || basic ? 1u << (int)PadButton.Touchpad : TouchpadSide(report, sticks + 32);
         // In the basic report and on a DualShock 4 the rest of this byte is a counter, not buttons.
-        if (!ds4 && !(bluetooth && report[0] == 0x01)) pressed |= Bit(c, 0x04, PadButton.Mic);
+        if (!ds4 && !basic) pressed |= Bit(c, 0x04, PadButton.Mic);
         state.Buttons = pressed;
 
         if (report.Length > batteryAt) battery = ds4 ? Battery.FromDualShock4(report[batteryAt]) : Battery.FromDualSense(report[batteryAt]);
         return true;
+    }
+
+    // Two fingers, 4 bytes each: the top bit of the first byte is set when it isn't touching, then comes the position
+    // from the left in 12 bits, up to 1919.
+    static uint TouchpadSide(ReadOnlySpan<byte> report, int at)
+    {
+        const int middle = 1920 / 2;
+        uint sides = 0;
+        for (int i = at; i <= at + 4 && i + 4 <= report.Length; i += 4)
+        {
+            if ((report[i] & 0x80) != 0) continue;
+            int x = report[i + 1] | (report[i + 2] & 0x0F) << 8;
+            sides |= 1u << (int)(x < middle ? PadButton.TouchpadLeft : PadButton.TouchpadRight);
+        }
+        return sides != 0 ? sides : 1u << (int)PadButton.Touchpad;
     }
 
     static uint Bit(int value, int mask, PadButton button) => (value & mask) != 0 ? 1u << (int)button : 0;

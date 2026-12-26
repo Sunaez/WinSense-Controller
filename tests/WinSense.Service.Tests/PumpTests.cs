@@ -195,10 +195,11 @@ public sealed class PumpTests : IDisposable
         Assert.Equal(new Battery(BatteryState.Charging, 75), pump.Battery);
     }
 
-    [Fact]
-    public void The_input_loop_allocates_nothing()
+    [Theory]
+    [InlineData(false), InlineData(true)]
+    public void The_input_loop_allocates_nothing(bool turbo)
     {
-        FakePad pad = Start();
+        FakePad pad = Start(options: PadOptions.Default with { Turbo = turbo });
         xbox.Quiet = true;
         void SendMany(int from, int count)
         {
@@ -275,5 +276,78 @@ public sealed class PumpTests : IDisposable
         Assert.Equal([0x02, 0, 0, 0, 0, 1, 2, 3], pad.NextWritten()![1..9]);
         pump.SetOptions(PadOptions.Default with { Number = 3, LightBar = own });
         Assert.Null(pad.NextWritten(200));
+    }
+
+    static (byte, byte, byte) Colour(byte[]? report) => report is null ? default : (report[1 + 44], report[1 + 45], report[1 + 46]);
+
+    [Fact]
+    public void Turbo_is_chosen_with_ps_and_a_trigger_flashes_and_pulses_the_trigger()
+    {
+        FakePad pad = Start(options: PadOptions.Default with { Turbo = true });
+        pad.Send(Reports.Make(Kind.Usb));
+        xbox.Next();
+        pad.Send(Reports.Make(Kind.Usb, c: 0x01));
+        pad.Send(Reports.Make(Kind.Usb, c: 0x01, r2: 255));
+        pad.Send(Reports.Make(Kind.Usb));
+
+        byte[] release = pad.NextWritten()!;
+        Assert.Equal((0x02, 0x02), (release[1 + 38], release[1 + 41]));
+        Assert.Equal((0, 160, 0), Colour(pad.NextWritten())); // one green flash, then dark, then the usual blue
+        Assert.Equal((0, 0, 0), Colour(pad.NextWritten()));
+        Assert.Equal((0, 0, 64), Colour(pad.NextWritten()));
+        Assert.Null(pad.NextWritten(300));
+        Assert.True(xbox.NothingMore(0));                      // the game saw none of it
+
+        // Only one report, so this also shows that the pulses don't depend on more of them.
+        pad.Send(Reports.Make(Kind.Usb, r2: 255));
+        var time = Stopwatch.StartNew();
+        for (int i = 0; i < 16; i++) Assert.Equal(i % 2 == 0 ? 255 : 0, xbox.Next().RightTrigger);
+        Assert.InRange(time.ElapsedMilliseconds, 850, 1100);   // the 16th change is due after 938 ms
+        Assert.Equal((0, 160, 0), Colour(pad.NextWritten()));
+
+        pump.SetOptions(PadOptions.Default);                   // as when the PC is locked
+        Assert.Equal(255, LastSubmitted().RightTrigger);
+        Assert.True(xbox.NothingMore(300));
+        (byte, byte, byte) last = default;
+        while (pad.NextWritten(700) is { } r) last = Colour(r);
+        Assert.Equal((0, 0, 64), last);
+    }
+
+    XboxState LastSubmitted()
+    {
+        XboxState s = xbox.Next();
+        Thread.Sleep(100);
+        while (!xbox.NothingMore(0)) { }
+        return s with { RightTrigger = xbox.Last.RightTrigger };
+    }
+
+    [Fact]
+    public void After_turbo_a_chosen_colour_comes_back()
+    {
+        var own = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3 };
+        FakePad pad = Start(options: PadOptions.Default with { Turbo = true, LightBar = own }, model: PadModel.DualShock4);
+        (byte, byte, byte) Next() => pad.NextWritten() is { } r ? (r[6], r[7], r[8]) : default;
+        Assert.Equal((1, 2, 3), Next());
+        pad.Send(Reports.Make(Kind.Ds4Usb));
+        pad.Send(Reports.Make(Kind.Ds4Usb, c: 0x01));
+        pad.Send(Reports.Make(Kind.Ds4Usb, c: 0x01, l2: 255));
+        pad.Send(Reports.Make(Kind.Ds4Usb));
+        Assert.Equal((0, 160, 0), Next());
+        Assert.Equal((0, 0, 0), Next());
+        Assert.Equal((1, 2, 3), Next());
+    }
+
+    [Theory]
+    [InlineData(Kind.BluetoothBasic, true), InlineData(Kind.Ds4Basic, true), InlineData(Kind.Bluetooth, false), InlineData(Kind.Usb, false)]
+    public void Full_reports_are_asked_for_again_when_only_basic_ones_come(Kind kind, bool asks)
+    {
+        FakePad pad = Start(Reports.IsBluetooth(kind), model: Reports.Model(kind));
+        var time = Stopwatch.StartNew();
+        while (time.ElapsedMilliseconds < 1500)
+        {
+            pad.Send(Reports.Make(kind));
+            Thread.Sleep(20);
+        }
+        Assert.Equal(asks ? 1 : 0, Volatile.Read(ref pad.Asked));
     }
 }

@@ -44,6 +44,11 @@ sealed class HidPadSource : IPadSource
         return above?.StartsWith(@"ROOT\", StringComparison.OrdinalIgnoreCase) ?? false;
     }
 
+    /// <summary>The controller as a whole. Its gamepad part is one of several below it.</summary>
+    internal static string? FindUsbDevice(IEnumerable<string> parents) =>
+        parents.TakeWhile(p => !p.StartsWith(@"USB\ROOT", StringComparison.OrdinalIgnoreCase))
+            .LastOrDefault(p => p.StartsWith(@"USB\VID_054C&PID_", StringComparison.OrdinalIgnoreCase));
+
     static SafeFileHandle Open(string path, uint access, uint share, out int error)
     {
         SafeFileHandle handle = Native.CreateFile(path, access, share, 0, Native.OpenExisting, Native.FlagOverlapped, 0);
@@ -54,7 +59,8 @@ sealed class HidPadSource : IPadSource
     public OpenPad? Open(string path, bool share)
     {
         PadModel model = Identify(path) ?? PadModel.DualSense;
-        if (model == PadModel.DualShock4 && IsVirtual(Native.FindParents(path))) return null;
+        List<string> parents = Native.FindParents(path);
+        if (model == PadModel.DualShock4 && IsVirtual(parents)) return null;
 
         // Sole access stops games seeing the real one as a second controller.
         // If that is refused, share it, and as a last resort only read it (no rumble).
@@ -87,11 +93,18 @@ sealed class HidPadSource : IPadSource
 
             bool bluetooth = caps.InputLength != UsbInputLength;
             // Reading the calibration report switches Bluetooth from basic to full reports.
+            void AskForFullReports()
+            {
+                ReadFeature(pad, caps, 0x05);
+                if (model == PadModel.DualShock4) ReadFeature(pad, caps, 0x02); // some only react to this one
+            }
             if (bluetooth) ReadFeature(pad, caps, 0x05);
             return new OpenPad(pad, bluetooth, caps.InputLength, caps.OutputLength)
             {
                 Model = model,
                 Address = bluetooth ? BluetoothPower.Address(pad) : UsbAddress(ReadFeature(pad, caps, model == PadModel.DualShock4 ? (byte)0x12 : (byte)0x09)),
+                UsbDevice = bluetooth ? null : FindUsbDevice(parents),
+                AskForFullReports = bluetooth ? AskForFullReports : null,
                 Shared = shared,
                 ReadOnly = readOnly,
                 Note = note,
@@ -106,7 +119,7 @@ sealed class HidPadSource : IPadSource
 
     static unsafe byte[] ReadFeature(SafeFileHandle pad, in Native.HidCaps caps, byte report)
     {
-        byte[] feature = new byte[Math.Max(64, (int)caps.FeatureLength)];
+        byte[] feature = GC.AllocateArray<byte>(Math.Max(64, (int)caps.FeatureLength), pinned: true);
         feature[0] = report;
         fixed (byte* f = feature) return Native.HidD_GetFeature(pad, f, feature.Length) ? feature : [];
     }

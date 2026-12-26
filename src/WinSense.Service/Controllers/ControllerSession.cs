@@ -32,6 +32,7 @@ sealed class ControllerSession : IDisposable
     readonly string path;
     readonly bool share;
     readonly Action ended;
+    readonly Action<ControllerSession> identified;
     readonly ManualResetEvent stop = new(false);
     readonly Thread thread;
     readonly Lock gate = new();
@@ -47,6 +48,10 @@ sealed class ControllerSession : IDisposable
     public int Number { get { lock (gate) return options.Number; } }
     /// <summary>See <see cref="OpenPad.Address"/>. Known once it has been opened.</summary>
     public (ulong Address, bool Bluetooth) Identity { get; private set; }
+    /// <summary>See <see cref="PadKey"/>. Known once it has been opened.</summary>
+    public string? Key { get; private set; }
+    /// <summary>Where to store its battery level.</summary>
+    public BatteryPlace Place { get; private set; }
     public SessionState State => state;
     public bool Finished => state is not (SessionState.Connecting or SessionState.Working);
     /// <summary>What went wrong, in plain English.</summary>
@@ -54,13 +59,15 @@ sealed class ControllerSession : IDisposable
     /// <summary>For <see cref="SessionState.Blocked"/>: see <see cref="PadBlockedException.AccessDenied"/>.</summary>
     public bool AccessDenied { get; private set; }
 
-    public ControllerSession(int id, string path, bool share, PadOptions options, SessionServices services, Action ended)
+    public ControllerSession(int id, string path, bool share, PadOptions options, SessionServices services,
+        Action<ControllerSession> identified, Action ended)
     {
         Id = id;
         this.path = path;
         this.share = share;
         this.options = options;
         this.services = services;
+        this.identified = identified;
         this.ended = ended;
         thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = $"Controller {id}" };
         thread.Start();
@@ -120,6 +127,7 @@ sealed class ControllerSession : IDisposable
             {
                 Id = Id,
                 Model = opened.Model,
+                Key = Key,
                 Connection = opened.Bluetooth ? ConnectionType.Bluetooth : ConnectionType.Usb,
                 Battery = battery.State,
                 BatteryPercent = battery.Percent,
@@ -162,6 +170,9 @@ sealed class ControllerSession : IDisposable
         using OpenPad? pad = services.Pads.Open(path, share);
         if (pad is null) return SessionState.NotAGamepad;
         Identity = (pad.Address, pad.Bluetooth);
+        Key = PadKey.For(pad.Address);
+        Place = new BatteryPlace(pad.Address, pad.UsbDevice);
+        identified(this); // brings the settings for this controller
         if (!services.Connected.TryUse(pad.Address, pad.Bluetooth))
         {
             services.Log.Info($"The {pad.Model.Name()} is connected by USB and Bluetooth at once, so it is used only once.");
@@ -173,7 +184,6 @@ sealed class ControllerSession : IDisposable
 
     SessionState Work(OpenPad pad)
     {
-
         // Closed in reverse order: our reads and writes, then the virtual controller, then the real one.
         using IVirtualController xbox = services.Bus.PlugIn();
         using PadPump running = Attach(pad, xbox);

@@ -96,6 +96,8 @@ public sealed record ControllerStatus
     /// <summary>1 to 4. Stays the same while the controller is connected.</summary>
     public int Id { get; set; }
     public PadModel Model { get; set; }
+    /// <summary>The name its own settings are kept under, see <see cref="PadKey"/>. Null if it can't be told apart.</summary>
+    public string? Key { get; set; }
     public ConnectionType Connection { get; set; }
     public BatteryState Battery { get; set; }
     public int BatteryPercent { get; set; }
