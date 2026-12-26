@@ -12,4 +12,11 @@ if (args is ["--console", var folder])
     return;
 }
 
+// The Start menu entry. Runs as the normal user and only talks to the service.
+if (args is ["--control"])
+{
+    ControlBox.Show();
+    return;
+}
+
 ServiceBase.Run(new WinSenseService());
