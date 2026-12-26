@@ -15,7 +15,7 @@ public sealed class InputProfile
 
     readonly ushort[] targets = new ushort[PadState.ButtonCount];
     readonly int leftStick, rightStick, leftTrigger, rightTrigger, fullPress;
-    readonly bool invertLeft, invertRight, swap;
+    readonly bool invertLeft, invertRight, circleLeft, circleRight, swap;
 
     public InputProfile(PadSettings settings)
     {
@@ -28,6 +28,8 @@ public sealed class InputProfile
         fullPress = settings.TriggerFullPress;
         invertLeft = settings.InvertLeftStick;
         invertRight = settings.InvertRightStick;
+        circleLeft = settings.LeftStickCircular;
+        circleRight = settings.RightStickCircular;
         swap = settings.SwapSticks;
     }
 
@@ -41,6 +43,8 @@ public sealed class InputProfile
         }
         DeadZone.Stick(s.LeftX, s.LeftY, leftStick, out x.LeftX, out x.LeftY);
         DeadZone.Stick(s.RightX, s.RightY, rightStick, out x.RightX, out x.RightY);
+        if (circleLeft) DeadZone.Circle(ref x.LeftX, ref x.LeftY);
+        if (circleRight) DeadZone.Circle(ref x.RightX, ref x.RightY);
         if (invertLeft) x.LeftY = (short)~x.LeftY; // swaps the two ends exactly, with no overflow at -32768
         if (invertRight) x.RightY = (short)~x.RightY;
         if (swap) (x.LeftX, x.LeftY, x.RightX, x.RightY) = (x.RightX, x.RightY, x.LeftX, x.LeftY);

@@ -29,6 +29,16 @@ public static class DeadZone
         y = ToShort(dy * scale);
     }
 
+    /// <summary>Pulls the corners in, so a stick reaches equally far in every direction. Nothing inside the circle changes.</summary>
+    public static void Circle(ref short x, ref short y)
+    {
+        double dx = (x + 0.5) / 32767.5, dy = (y + 0.5) / 32767.5, distance = dx * dx + dy * dy;
+        if (distance <= 1) return;
+        double scale = 1 / Math.Sqrt(distance);
+        x = ToShort(dx * scale);
+        y = ToShort(dy * scale);
+    }
+
     /// <param name="fullPress">The percent of travel that already counts as fully pressed. Always kept above the dead zone.</param>
     public static byte Trigger(byte raw, int percent, int fullPress = 100)
     {

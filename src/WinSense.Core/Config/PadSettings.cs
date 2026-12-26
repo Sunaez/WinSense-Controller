@@ -12,6 +12,9 @@ public record PadSettings
     public int RightTriggerDeadZone { get; set; }
     /// <summary>How far a trigger must be pulled, in percent, to count as fully pressed. 100 is normal, less is a hair trigger.</summary>
     public int TriggerFullPress { get; set; } = 100;
+    /// <summary>True limits the stick to a circle. False sends what it reports, which reaches further into the corners.</summary>
+    public bool LeftStickCircular { get; set; }
+    public bool RightStickCircular { get; set; }
     public bool InvertLeftStick { get; set; }
     public bool InvertRightStick { get; set; }
     public bool SwapSticks { get; set; }
@@ -39,6 +42,7 @@ public record PadSettings
         {
             LeftStickDeadZone = d.LeftStickDeadZone, RightStickDeadZone = d.RightStickDeadZone,
             LeftTriggerDeadZone = d.LeftTriggerDeadZone, RightTriggerDeadZone = d.RightTriggerDeadZone, TriggerFullPress = d.TriggerFullPress,
+            LeftStickCircular = d.LeftStickCircular, RightStickCircular = d.RightStickCircular,
             InvertLeftStick = d.InvertLeftStick, InvertRightStick = d.InvertRightStick, SwapSticks = d.SwapSticks,
             Buttons = d.Buttons, Turbo = d.Turbo, RumbleStrength = d.RumbleStrength, LightBar = d.LightBar, BluetoothIdleMinutes = d.BluetoothIdleMinutes,
         };

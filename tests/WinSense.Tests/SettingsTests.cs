@@ -47,7 +47,7 @@ public class SettingsTests
             RumbleStrength = 55, Buttons = buttons, LightBar = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3, Brightness = 40 },
             BluetoothIdleMinutes = 15, StandardLayoutWhenLocked = false, OpenTrayAtSignIn = false,
             NotifyConnected = true, NotifyLowBattery = true, NotifyProblem = false, WarnGames = ["game.exe", "Other Game.exe"], Turbo = false,
-            Controllers = new() { ["0123456789abcdef"] = new PadSettings { LeftStickDeadZone = 5, TriggerFullPress = 50, RumbleStrength = 20, SwapSticks = true, Buttons = buttons, BluetoothIdleMinutes = 5 } },
+            Controllers = new() { ["0123456789abcdef"] = new PadSettings { LeftStickDeadZone = 5, TriggerFullPress = 50, RumbleStrength = 20, SwapSticks = true, LeftStickCircular = true, Buttons = buttons, BluetoothIdleMinutes = 5 } },
         };
         var store = new SettingsStore(folder.Path);
         store.Save(new Settings()); // saving over an existing file

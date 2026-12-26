@@ -4,7 +4,7 @@ Makes a DualSense, DualSense Edge or DualShock 4 act as an Xbox 360 controller o
 
 ## Install, update or repair
 
-Download [`WinSenseController-Setup.exe`](download/WinSenseController-Setup.exe) (version 0.6.1) and run it. The page before **Install** lists everything it will change.
+Download [`WinSenseController-Setup.exe`](download/WinSenseController-Setup.exe) (version 0.7.0) and run it. The page before **Install** lists everything it will change.
 
 - A newer setup file replaces the installed version and keeps your settings. The same version repairs it. An older one changes nothing.
 - The old version is only removed once the new service is running. If it doesn't start, the old one is put back.
@@ -23,7 +23,7 @@ Open **WinSenseController** from the Start menu or the tray icon. Right-click th
 - **Controllers:** every connected controller is at the top and moves as you use it, whether it's selected or not. Select one to see it large and change its settings.
 - **Colours:** each controller appears in the colour you chose for its light bar, and the rest of the window has the colour of controller 1. Dark colours are lightened so you can still see them.
 - **Buttons:** point at a button on the drawing to see what it does, and click it to change it. On a DualSense, the left and right side of the touchpad can do different things. The lock screen keeps the standard layout, so a change can't lock you out.
-- **Everything else about a controller** is next to the drawing: dead zones, hair triggers, inverted or swapped sticks, turbo, rumble, light bar, and turning it off when it isn't used.
+- **Everything else about a controller** is next to the drawing: dead zones, a raw or circular range for each stick, hair triggers, inverted or swapped sticks, turbo, rumble, light bar, and turning it off when it isn't used.
 - **Settings:** what concerns the PC. When it starts working, the battery level in other apps, notifications, and a warning when a game you list starts.
 - **The top bar** says whether it works, on every page, and has the button to turn it off or fix it.
 
@@ -35,10 +35,12 @@ Hold the **PS button** and pull **R2** or **L2**. Each pull moves that trigger o
 
 | Step | Presses a second while you hold the trigger | Light bar |
 |---|---|---|
-| 1 | 8 | 1 green flash |
-| 2 | 12 | 2 orange flashes |
-| 3 | 20 | 3 purple flashes |
-| 4 | Off | 1 long white flash |
+| 1 | 8 | Flashes once in colour 1 |
+| 2 | 12 | Flashes twice in colour 2 |
+| 3 | 20 | Flashes three times in colour 3 |
+| 4 | Off | The controller's normal colour, without flashing |
+
+The three colours are worked out from the controller's own colour. Together they are four colours evenly spread around the colour wheel, so they stand out from it. The controller's page [shows them](docs/screenshots/turbo.png). For blue they are pink, yellow and mint.
 
 The flashes appear when you choose a step, and repeat while you use it. They stay at three a second or fewer whatever the speed, because faster flashing can trigger seizures in some people.
 
@@ -68,7 +70,7 @@ This program keeps the real controller to itself, so games don't see two. That a
 
 - **On a real Windows 11 laptop:** version 0.5.0 works with a DualSense, and BatteryHub shows its battery level. The lock screen after a restart was checked with version 0.3.0.
 - **Not confirmed on real hardware yet:** the DualShock 4, several controllers at once, and the battery level of a controller on a cable.
-- **So far only tested with automated tests and simulated Windows:** everything new in 0.6.0 and 0.6.1, which is the new window, its colours, and separate settings for everything on each controller.
+- **So far only tested with automated tests and simulated Windows:** everything new since 0.5.0: the new window and its colours, separate settings for everything on each controller, circular sticks, and the turbo colours.
 
 ## Going back to the prototype
 

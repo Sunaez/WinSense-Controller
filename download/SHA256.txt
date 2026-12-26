@@ -1,1 +1,1 @@
-37b77e031d080b28817defde490cda755ba71ff23504704da92c17de5eff2af7  WinSenseController-Setup.exe
+293ae67a970181ab6651e4b926f3359b0ae3a376ceefa9558c64c23e06447e3d  WinSenseController-Setup.exe

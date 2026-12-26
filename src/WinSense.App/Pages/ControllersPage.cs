@@ -268,7 +268,9 @@ sealed class ControllersPage : UserControl, IPage
             HashSet<PadButton> changed = [.. p.Buttons.Where(b => b.Value != Standard[b.Key]).Select(b => b.Key)];
             if (!changed.SetEquals(map.View.Changed)) map.View.Changed = changed;
             resetButtons.Visibility = changed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            panel.Show(p, map.View.Colour, other);
+            LightBar light = p.LightBar.Change ? p.LightBar
+                : map.View is { Model: PadModel.DualShock4, Number: > 0 and var n } ? LightColours.ForNumber(n) : LightColours.Usual;
+            panel.Show(p, map.View.Colour, light, other);
             if (editing is { } b)
             {
                 filling = true;

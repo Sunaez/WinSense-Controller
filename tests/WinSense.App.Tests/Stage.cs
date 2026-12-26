@@ -17,7 +17,7 @@ namespace WinSense.App.Tests;
 /// <summary>Answers like the service would, from memory.</summary>
 sealed class FakeService : IServiceClient
 {
-    public StatusReport? Status = new() { State = ServiceState.Working, StartsWithWindows = true, Version = "0.6.1", Controllers = [Pad(1)] };
+    public StatusReport? Status = new() { State = ServiceState.Working, StartsWithWindows = true, Version = "0.7.0", Controllers = [Pad(1)] };
     public Settings Settings = new();
     public string? Refuse;
     public readonly List<Request> Asked = [];
@@ -62,7 +62,7 @@ static class Stage
             // Not our own App class, because that starts the tray icon and talks to the real service.
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Resources = new ResourceDictionary { Source = new Uri("pack://application:,,,/WinSense.App;component/Theme.xaml") };
-            App.KeepWheelForScrolling();
+            App.SetUpWheel();
             ready.SetResult(Dispatcher.CurrentDispatcher);
             Dispatcher.Run();
         }) { IsBackground = true };
@@ -132,7 +132,7 @@ static class Stage
     {
         string folder = Directory.CreateTempSubdirectory("winsense-app").FullName;
         using var log = new RollingLog(folder);
-        log.Info("Service 0.6.1 started. Waiting for a controller.");
+        log.Info("Service 0.7.0 started. Waiting for a controller.");
         log.Info("DualSense connected by Bluetooth. Rumble works.");
         log.Info("The PC is locked, so the standard button layout is used.");
         log.Info("The PC is unlocked, so your own settings are used.");

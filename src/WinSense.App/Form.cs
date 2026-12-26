@@ -94,9 +94,12 @@ sealed class Form<T>(StackPanel into, Action<Func<T, T>> edit)
         return box;
     }
 
-    public void List<V>(string label, Func<T, V> get, Func<T, V, T> set, Func<T, Choice<V>[]> choices)
+    public void List<V>(string label, Func<T, V> get, Func<T, V, T> set, Func<T, Choice<V>[]> choices) => Line(label, Choose(label, get, set, choices));
+
+    /// <summary>Only the drop-down list, to put anywhere.</summary>
+    public ComboBox Choose<V>(string name, Func<T, V> get, Func<T, V, T> set, Func<T, Choice<V>[]> choices)
     {
-        var box = new ComboBox { VerticalAlignment = VerticalAlignment.Center }.Named(label);
+        var box = new ComboBox { VerticalAlignment = VerticalAlignment.Center }.Named(name);
         box.SelectionChanged += (_, _) => { if (box.SelectedItem is Choice<V> c) Edit(s => set(s, c.Value)); };
         fillers.Add(s =>
         {
@@ -104,6 +107,6 @@ sealed class Form<T>(StackPanel into, Action<Func<T, T>> edit)
             if (box.ItemsSource is not Choice<V>[] old || !old.SequenceEqual(all)) box.ItemsSource = all; // or an open list would close
             box.SelectedItem = all.First(c => Equals(c.Value, get(s)));
         });
-        Line(label, box);
+        return box;
     }
 }

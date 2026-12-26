@@ -17,7 +17,11 @@ static class Palette
 
     /// <summary>Easy to see on the dark background, which not every light bar colour is.</summary>
     public static Brush Accent(int number, PadSettings? settings) =>
-        Brush(settings is { LightBar: { Change: true } bar } ? Readable((uint)(bar.Red << 16 | bar.Green << 8 | bar.Blue)) : Numbered[(Math.Max(number, 1) - 1) & 3]);
+        settings is { LightBar: { Change: true } bar } ? Of(bar) : Brush(Numbered[(Math.Max(number, 1) - 1) & 3]);
+
+    public static Brush Of(LightBar bar) => Brush(Readable(Rgb(bar)));
+
+    static uint Rgb(LightBar bar) => (uint)(bar.Red << 16 | bar.Green << 8 | bar.Blue);
 
     static SolidColorBrush Brush(uint rgb)
     {

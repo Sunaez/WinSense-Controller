@@ -36,7 +36,7 @@ public partial class App : Application
         }
         ThreadPool.RegisterWaitForSingleObject(openRequest, (_, _) => Dispatcher.BeginInvoke(() => Open()), null, Timeout.Infinite, executeOnlyOnce: false);
 
-        KeepWheelForScrolling();
+        SetUpWheel();
         model = new AppModel(new PipeClient());
         tray = new TrayIcon { Menu = DescribeMenu };
         tray.Opened += () => Open();
@@ -125,14 +125,27 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    /// <summary>Without this, scrolling past a list that has the focus would silently change a setting.</summary>
-    internal static void KeepWheelForScrolling() =>
+    internal static void SetUpWheel()
+    {
+        // Without this, scrolling past a list that has the focus would silently change a setting.
         EventManager.RegisterClassHandler(typeof(ComboBox), UIElement.PreviewMouseWheelEvent, new MouseWheelEventHandler((sender, e) =>
         {
             if (sender is not ComboBox { IsDropDownOpen: false } box) return;
             e.Handled = true;
             (box.Parent as UIElement)?.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent });
         }));
+        // By itself, WPF moves a whole step for every message. A touchpad sends many small ones, so it raced ahead.
+        EventManager.RegisterClassHandler(typeof(ScrollViewer), UIElement.MouseWheelEvent, new MouseWheelEventHandler((sender, e) =>
+        {
+            if (e.Handled || sender is not ScrollViewer { ScrollableHeight: > 0 } view) return;
+            e.Handled = true;
+            view.ScrollToVerticalOffset(view.VerticalOffset - WheelDistance(e.Delta, SystemParameters.WheelScrollLines, view.ViewportHeight));
+            view.UpdateLayout(); // so the next message starts from here
+        }));
+    }
+
+    /// <summary>In proportion to how far the wheel turned, and two thirds of the usual speed. Follows the lines set in Windows.</summary>
+    internal static double WheelDistance(int delta, int lines, double page) => delta / 120.0 * (lines < 0 ? page : Math.Min(lines * 32 / 3.0, page));
 
     [DllImport("user32.dll")]
     static extern bool AllowSetForegroundWindow(int process);

@@ -8,11 +8,13 @@ sealed class StickScope : FrameworkElement
 {
     byte x = 128, y = 128;
     int deadZone;
+    bool circular;
     Brush colour = Palette.Accent(1, null);
 
     public StickScope() => (Width, Height, HorizontalAlignment) = (92, 92, HorizontalAlignment.Left);
 
     public int DeadZone { set { deadZone = value; InvalidateVisual(); } }
+    public bool Circular { set { circular = value; InvalidateVisual(); } }
     public Brush Colour { set { colour = value; InvalidateVisual(); } }
 
     public void Show(byte x, byte y)
@@ -24,15 +26,17 @@ sealed class StickScope : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
-        const double r = 45;
+        const double r = 45, dot = 5;
         var centre = new Point(46, 46);
         double dx = (x - 127.5) / 127.5, dy = (y - 127.5) / 127.5, distance = Math.Sqrt(dx * dx + dy * dy);
-        dc.DrawEllipse(Ui.Brush("Back"), new Pen(Ui.Brush("Edge"), 1), centre, r, r);
+        var edge = new Pen(Ui.Brush("Edge"), 1);
+        // The outline is as far as the stick can reach.
+        if (circular) dc.DrawEllipse(Ui.Brush("Back"), edge, centre, r, r);
+        else dc.DrawRoundedRectangle(Ui.Brush("Back"), edge, new Rect(1, 1, 2 * r, 2 * r), 14, 14);
         if (deadZone > 0) dc.DrawEllipse(Ui.Brush("Zone"), null, centre, r * deadZone / 100, r * deadZone / 100);
-        // Corners reach a little further than the circle, so keep the dot inside.
-        double fit = distance > 1 ? 1 / distance : 1;
+        double fit = (circular && distance > 1 ? 1 / distance : 1) * (r - dot);
         bool counts = distance * 100 > deadZone && distance > 0.03;
-        dc.DrawEllipse(counts ? colour : Ui.Brush("Soft"), null, new Point(46 + dx * fit * (r - 5), 46 + dy * fit * (r - 5)), 5, 5);
+        dc.DrawEllipse(counts ? colour : Ui.Brush("Soft"), null, new Point(46 + dx * fit, 46 + dy * fit), dot, dot);
     }
 }
 

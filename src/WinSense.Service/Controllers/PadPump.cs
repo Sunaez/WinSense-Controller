@@ -73,22 +73,8 @@ sealed class PadPump : IDisposable
     int basicRetries;
     long nextBasicRetry;
 
-    // The controller can't be asked for its own colour, so blue, which is what it normally shows, stands in for it.
-    static readonly LightBar Usual = new() { Change = true, Blue = 64 };
-    // Indexed by Turbo.Light. Different in brightness as well as colour, and no strong red.
-    static readonly LightBar[] TurboColours =
-    [
-        Usual, new() { Change = true, Blue = 0 }, new() { Change = true, Green = 160, Blue = 0 },
-        new() { Change = true, Red = 200, Green = 110, Blue = 0 }, new() { Change = true, Red = 110, Blue = 200 },
-        new() { Change = true, Red = 130, Green = 130, Blue = 130 },
-    ];
-
-    // A DualShock 4 has no number lights, so it gets the colours a PS4 uses for players 1 to 4, not too bright.
-    static readonly LightBar[] NumberColours =
-    [
-        new() { Change = true, Blue = 64 }, new() { Change = true, Red = 64, Blue = 0 },
-        new() { Change = true, Green = 64, Blue = 0 }, new() { Change = true, Red = 64, Blue = 48 },
-    ];
+    static readonly LightBar Dark = new() { Change = true, Blue = 0 };
+    LightBar[] turboColours = LightColours.Turbo(LightColours.Usual); // one for each step
 
     /// <param name="turnOffPad">Switches a Bluetooth controller off. Returns false if that isn't possible.</param>
     public PadPump(OpenPad pad, IVirtualController xbox, WaitHandle stop, PadOptions options, Func<bool> turnOffPad)
@@ -286,7 +272,12 @@ sealed class PadPump : IDisposable
     // The turbo flashes come first, then the colour that was asked for. Without either, the controller's usual one.
     void SetColour()
     {
-        LightBar next = turboLight != Turbo.Light.Normal ? TurboColours[(int)turboLight] : light.Change ? light : Usual;
+        LightBar next = turboLight switch
+        {
+            Turbo.Light.Normal => light.Change ? light : LightColours.Usual,
+            Turbo.Light.Dark => Dark,
+            _ => turboColours[turboLight - Turbo.Light.Slow],
+        };
         releaseDue |= !colour.Change && pad.Model != PadModel.DualShock4;
         colour = next;
         colourDue = true;
@@ -315,10 +306,11 @@ sealed class PadPump : IDisposable
             numberDue = number != 0 && !ds4;
         }
         // On a DualShock 4 a colour the user chose matters more than the number.
-        LightBar wanted = ds4 && number != 0 && !now.LightBar.Change ? NumberColours[(number - 1) & 3] : now.LightBar;
+        LightBar wanted = ds4 && number != 0 && !now.LightBar.Change ? LightColours.ForNumber(number) : now.LightBar;
         if (!first && wanted == light) return;
         // Once "leave unchanged" is chosen, the controller sets its own colour again the next time it connects.
         light = wanted;
+        turboColours = LightColours.Turbo(wanted.Change ? wanted : LightColours.Usual);
         if (wanted.Change) SetColour();
     }
 

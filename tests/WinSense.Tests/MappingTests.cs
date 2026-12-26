@@ -172,4 +172,31 @@ public class MappingTests
         for (int raw = 1; raw < 256; raw++)
             Assert.True(DeadZone.Trigger((byte)raw, zone, full) >= DeadZone.Trigger((byte)(raw - 1), zone, full));
     }
+
+    [Theory]
+    [InlineData(0), InlineData(20)]
+    public void A_circular_stick_reaches_equally_far_everywhere_and_is_raw_inside(int zone)
+    {
+        var raw = new InputProfile(new PadSettings { LeftStickDeadZone = zone });
+        var circular = new InputProfile(new PadSettings { LeftStickDeadZone = zone, LeftStickCircular = true });
+        for (int x = 0; x < 256; x += 3)
+            for (int y = 0; y < 256; y += 3)
+            {
+                var s = new PadState { LeftX = (byte)x, LeftY = (byte)y, RightX = 255, RightY = 0 };
+                XboxState a = raw.Map(s), b = circular.Map(s);
+                double before = Math.Sqrt(Math.Pow(a.LeftX + 0.5, 2) + Math.Pow(a.LeftY + 0.5, 2)), after = Math.Sqrt(Math.Pow(b.LeftX + 0.5, 2) + Math.Pow(b.LeftY + 0.5, 2));
+                if (before <= 32767.5) Assert.Equal(a, b);
+                else
+                {
+                    Assert.InRange(after, 32765, 32769);
+                    Assert.Equal(Math.Atan2(a.LeftY + 0.5, a.LeftX + 0.5), Math.Atan2(b.LeftY + 0.5, b.LeftX + 0.5), 0.001); // the same direction
+                }
+                Assert.Equal((32767, 32767), (b.RightX, b.RightY)); // the other stick keeps its corners
+            }
+        // Straight pushes still reach the very end, and a flipped stick stays round.
+        Assert.Equal((-32768, 32767), (circular.Map(new PadState { LeftX = 0, LeftY = 128 }).LeftX, circular.Map(new PadState { LeftX = 255, LeftY = 128 }).LeftX));
+        XboxState corner = new InputProfile(new PadSettings { RightStickCircular = true, InvertRightStick = true }).Map(new PadState { RightX = 255, RightY = 0 });
+        Assert.InRange(corner.RightX, 23168, 23172);
+        Assert.InRange(corner.RightY, -23172, -23168);
+    }
 }

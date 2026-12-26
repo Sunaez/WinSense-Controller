@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using WinSense.Core.Config;
 using WinSense.Core.Input;
 using WinSense.Core.Ipc;
+using WinSense.Core.Output;
 
 namespace WinSense.App;
 
@@ -17,11 +19,14 @@ sealed class PadPanel : StackPanel
         ("Blue", 0x0000FF), ("Light blue", 0x00A0FF), ("Green", 0x00FF00), ("Yellow", 0xFFC000), ("Orange", 0xFF5000),
         ("Red", 0xFF0000), ("Pink", 0xFF0080), ("Purple", 0x8000FF), ("White", 0xFFFFFF),
     ];
+    static readonly Choice<bool>[] Ranges = [new("Raw", false), new("Circular", true)];
     static readonly int[] IdleTimes = [0, 5, 10, 15, 30, 60];
 
     readonly Form<PadSettings> form;
     readonly StickScope[] sticks = [new(), new()];
     readonly TriggerScope[] triggers = [new(), new()];
+    readonly UniformGrid turboSteps = new() { Rows = 1 };
+    readonly Border[] turboColours = new Border[4];
     readonly Button rumble, reset;
     readonly TextBlock rumbleResult = Ui.Announced("Attention"), triggerHeading;
     PadSettings? before; // what the last reset took away, until something else is changed
@@ -46,6 +51,9 @@ sealed class PadPanel : StackPanel
         right.Children.Add(Ui.Text("Right"));
         left.Children.Add(sticks[0].Margin(0, 6, 0, 4));
         right.Children.Add(sticks[1].Margin(0, 6, 0, 4));
+        left.Children.Add(form.Choose("Left stick range", p => p.LeftStickCircular, (p, v) => p with { LeftStickCircular = v }, _ => Ranges).Margin(0, 4, 0, 10));
+        right.Children.Add(form.Choose("Right stick range", p => p.RightStickCircular, (p, v) => p with { RightStickCircular = v }, _ => Ranges).Margin(0, 4, 0, 10));
+        form.OnFill(p => (sticks[0].Circular, sticks[1].Circular) = (p.LeftStickCircular, p.RightStickCircular));
         left.Children.Add(Ui.Text("Dead zone", "Soft"));
         right.Children.Add(Ui.Text("Dead zone", "Soft"));
         left.Children.Add(form.Slider("Left stick dead zone", p => p.LeftStickDeadZone, (p, v) => p with { LeftStickDeadZone = v }, SettingsValidator.MaxDeadZone, shown: v => sticks[0].DeadZone = v));
@@ -53,6 +61,7 @@ sealed class PadPanel : StackPanel
         form.Check("Flip up and down", p => p.InvertLeftStick, (p, v) => p with { InvertLeftStick = v }, "Flip the left stick up and down", left);
         form.Check("Flip up and down", p => p.InvertRightStick, (p, v) => p with { InvertRightStick = v }, "Flip the right stick up and down", right);
         form.Check("Swap the left and right sticks", p => p.SwapSticks, (p, v) => p with { SwapSticks = v });
+        form.Note("Raw sends exactly what the stick reports, which reaches further into the corners. Circular reaches equally far in every direction.");
 
         triggerHeading = form.Section("Triggers");
         pair = Pair();
@@ -69,7 +78,18 @@ sealed class PadPanel : StackPanel
         Children.Add(form.Slider("Triggers count as fully pressed at", p => p.TriggerFullPress, (p, v) => p with { TriggerFullPress = v }, 100, SettingsValidator.MinFullPress,
             v => triggers[0].Full = triggers[1].Full = v));
         form.Check("Turbo: hold PS and pull L2 or R2", p => p.Turbo, (p, v) => p with { Turbo = v }).Margin(0, 10, 0, 5);
-        form.Note("Each pull goes one step on: 8 a second (green flash), 12 (two orange), 20 (three purple), off (long white). PS then acts when you let go of it.");
+        Children.Add(turboSteps.Margin(0, 4, 0, 6));
+        for (int step = 0; step < 4; step++)
+        {
+            var bar = turboColours[step] = new Border { Height = 6, CornerRadius = new CornerRadius(3) };
+            TextBlock rate = Ui.Text(step == 0 ? "Off" : $"{Turbo.Rates[step]} a second", "Soft", 12);
+            var one = new StackPanel();
+            one.Children.Add(bar);
+            one.Children.Add(rate.Margin(0, 4));
+            turboSteps.Children.Add(one.Margin(0, 0, 8));
+        }
+        form.OnFill(p => turboSteps.Visibility = p.Turbo ? Visibility.Visible : Visibility.Collapsed);
+        form.Note("Each pull goes one step on. The light bar flashes in that step's colour when you choose it and while you use it. PS then acts when you let go of it.");
 
         form.Section("Rumble");
         form.Line("Strength", form.Slider("Rumble strength", p => p.RumbleStrength, (p, v) => p with { RumbleStrength = v }, 100));
@@ -117,7 +137,8 @@ sealed class PadPanel : StackPanel
     }
 
     /// <param name="other">True when this is another controller than before.</param>
-    public void Show(PadSettings settings, Brush colour, bool other)
+    /// <param name="light">What the light bar normally shows.</param>
+    public void Show(PadSettings settings, Brush colour, LightBar light, bool other)
     {
         if (other)
         {
@@ -128,6 +149,8 @@ sealed class PadPanel : StackPanel
         foreach (StickScope s in sticks) s.Colour = colour;
         foreach (TriggerScope t in triggers) t.Colour = colour;
         form.Fill(settings);
+        LightBar[] lights = [light, .. LightColours.Turbo(light)];
+        for (int i = 0; i < lights.Length; i++) turboColours[i].Background = Palette.Of(lights[i]);
         NameReset();
     }
 

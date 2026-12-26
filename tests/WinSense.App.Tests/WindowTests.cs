@@ -509,4 +509,51 @@ public class WindowTests
         uint blue = Palette.Readable(0x0000FF);
         Assert.True((blue & 255) > 240 && (blue >> 8 & 255) > (blue >> 16 & 255), $"{blue:X6} isn't blue any more.");
     }
+
+    [Fact]
+    public async Task Each_stick_can_be_raw_or_circular_and_turbo_shows_its_colours()
+    {
+        var service = new FakeService();
+        await Run(service, async w =>
+        {
+            ComboBox left = Named<ComboBox>(w, "Left stick range"), right = Named<ComboBox>(w, "Right stick range");
+            Assert.Equal(("Raw", "Raw"), (left.SelectedItem.ToString(), right.SelectedItem.ToString()));
+            right.SelectedIndex = 1;
+            Named<ComboBox>(w, "Light bar colour").SelectedIndex = 3; // green
+            await Settle(700);
+            PadSettings own = service.Settings.For("0000000000000001");
+            Assert.Equal((false, true), (own.LeftStickCircular, own.RightStickCircular));
+            var steps = All<System.Windows.Controls.Primitives.UniformGrid>(w).Single(g => All<TextBlock>(g).Any(t => t.Text == "12 a second"));
+            Assert.Equal([Rgb(0x00FF00), Rgb(Palette.Readable(0x0080FF)), Rgb(0xFF00FF), Rgb(0xFF8000)], All<Border>(steps).Select(b => Colour(b.Background)));
+            service.Send(new LiveInput { Controller = 1, LeftX = 250, LeftY = 5, RightX = 250, RightY = 5 }); // both in the corner
+            await Settle();
+            Picture(w, "controller-range");
+            All<ScrollViewer>(w).Last(s => s.ScrollableHeight > 0).ScrollToVerticalOffset(330);
+            await Settle();
+            Picture(w, "controller-turbo");
+            ButtonNamed(w, "Reset this controller").Press();
+            Assert.Equal("Raw", right.SelectedItem.ToString());
+        });
+    }
+
+    [Fact]
+    public async Task Scrolling_follows_how_far_the_wheel_turned()
+    {
+        Assert.Equal(32, App.WheelDistance(120, 3, 500));
+        Assert.Equal(500, App.WheelDistance(120, -1, 500));
+        await Run(new FakeService(), async w =>
+        {
+            w.Show(1);
+            await Settle();
+            ScrollViewer view = All<ScrollViewer>(w).First(s => s.ScrollableHeight > 0);
+            double notch = App.WheelDistance(120, SystemParameters.WheelScrollLines, view.ViewportHeight);
+            void Turn(int delta) => ((UIElement)view.Content).RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, delta) { RoutedEvent = UIElement.MouseWheelEvent });
+            Turn(-120);
+            Assert.Equal(notch, view.VerticalOffset, 1.0);
+            for (int i = 0; i < 12; i++) Turn(-10); // a touchpad: the same distance in small pieces
+            Assert.Equal(2 * notch, view.VerticalOffset, 1.0);
+            Turn(240);
+            Assert.Equal(0, view.VerticalOffset);
+        });
+    }
 }
