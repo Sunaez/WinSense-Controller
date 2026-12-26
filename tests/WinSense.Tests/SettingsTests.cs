@@ -1,0 +1,166 @@
+using System.Text;
+using WinSense.Core.Config;
+using WinSense.Core.Input;
+using WinSense.Core.Output;
+
+namespace WinSense.Tests;
+
+public class SettingsTests
+{
+    [Fact]
+    public void Defaults_are_the_ones_in_the_specification()
+    {
+        var s = new Settings();
+        Assert.True(s.Enabled);
+        Assert.Equal((0, 0, 0, 0, 100), (s.LeftStickDeadZone, s.RightStickDeadZone, s.LeftTriggerDeadZone, s.RightTriggerDeadZone, s.RumbleStrength));
+        Assert.Equal(XboxButton.View, s.Buttons[DualSenseButton.Touchpad]);
+        Assert.Equal(XboxButton.None, s.Buttons[DualSenseButton.Mic]);
+        Assert.Equal(DualSenseState.ButtonCount, s.Buttons.Count);
+        Assert.False(s.LightBar.Change);
+        Assert.Equal(0, s.BluetoothIdleMinutes);
+        Assert.True(s.StandardLayoutWhenLocked);
+        Assert.True(s.OpenTrayAtSignIn);
+        Assert.Equal((false, false, true), (s.NotifyConnected, s.NotifyLowBattery, s.NotifyProblem));
+        Assert.Empty(s.WarnGames);
+    }
+
+    [Fact]
+    public void A_missing_file_gives_the_defaults_without_complaint()
+    {
+        using var folder = new TempFolder();
+        Settings s = new SettingsStore(folder.Path).Load(out var problems);
+        Assert.Empty(problems);
+        Assert.True(s.Enabled);
+    }
+
+    [Fact]
+    public void Everything_survives_saving_and_loading()
+    {
+        using var folder = new TempFolder();
+        var buttons = Settings.StandardButtons();
+        buttons[DualSenseButton.Cross] = XboxButton.B;
+        buttons[DualSenseButton.Mic] = XboxButton.Xbox;
+        var saved = new Settings
+        {
+            Enabled = false, LeftStickDeadZone = 1, RightStickDeadZone = 2, LeftTriggerDeadZone = 3, RightTriggerDeadZone = 4,
+            RumbleStrength = 55, Buttons = buttons, LightBar = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3, Brightness = 40 },
+            BluetoothIdleMinutes = 15, StandardLayoutWhenLocked = false, OpenTrayAtSignIn = false,
+            NotifyConnected = true, NotifyLowBattery = true, NotifyProblem = false, WarnGames = ["game.exe", "Other Game.exe"],
+        };
+        var store = new SettingsStore(folder.Path);
+        store.Save(new Settings()); // saving over an existing file
+        store.Save(saved);
+        Settings loaded = store.Load(out var problems);
+
+        Assert.Empty(problems);
+        Assert.Equal(saved.Buttons, loaded.Buttons);
+        Assert.Equal(saved.WarnGames, loaded.WarnGames);
+        Assert.Equal(saved with { Buttons = loaded.Buttons, WarnGames = loaded.WarnGames }, loaded);
+        Assert.Equal(["settings.json"], Directory.GetFiles(folder.Path).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{")]
+    [InlineData("[]")]
+    [InlineData("not json at all")]
+    [InlineData("{\"leftStickDeadZone\": \"abc\"}")]
+    [InlineData("{\"leftStickDeadZone\": 99999999999999}")]
+    [InlineData("{\"buttons\": {\"cross\": \"nonsense\"}}")]
+    [InlineData("{\"buttons\": null}")]
+    [InlineData("{\"lightBar\": {\"red\": 300}}")]
+    [InlineData("{\"rumbleStrength\": 1, \"rumbleStrength\": 2}")]
+    [InlineData("\0\0\0\0\0\0\0\0")]
+    public void A_corrupt_file_gives_the_defaults_and_keeps_a_copy(string content)
+    {
+        using var folder = new TempFolder();
+        var store = new SettingsStore(folder.Path);
+        File.WriteAllText(store.FilePath, content);
+        Settings s = store.Load(out var problems);
+
+        Assert.NotEmpty(problems);
+        Assert.Equal((0, 100, true), (s.LeftStickDeadZone, s.RumbleStrength, s.Enabled));
+        Assert.Equal(XboxButton.A, s.Buttons[DualSenseButton.Cross]);
+        Assert.Equal(content, File.ReadAllText(folder.File("settings.bad.json")));
+        store.Save(s);
+        store.Load(out problems);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Random_damage_never_stops_loading()
+    {
+        using var folder = new TempFolder();
+        var store = new SettingsStore(folder.Path);
+        store.Save(new Settings { WarnGames = ["game.exe"] });
+        byte[] good = File.ReadAllBytes(store.FilePath);
+        var random = new Random(99);
+        for (int i = 0; i < 500; i++)
+        {
+            byte[] bad = [.. good[..random.Next(good.Length)]];
+            for (int n = 0; n < 5 && bad.Length > 0; n++) bad[random.Next(bad.Length)] = (byte)random.Next(256);
+            File.WriteAllBytes(store.FilePath, bad);
+            new InputProfile(store.Load(out _)); // would throw if anything unusable came back
+        }
+    }
+
+    [Fact]
+    public void A_huge_file_is_not_read()
+    {
+        using var folder = new TempFolder();
+        var store = new SettingsStore(folder.Path);
+        File.WriteAllText(store.FilePath, new string(' ', 300_000));
+        store.Load(out var problems);
+        Assert.Contains("far too large", Assert.Single(problems));
+    }
+
+    [Fact]
+    public void Problems_do_not_quote_the_file()
+    {
+        using var folder = new TempFolder();
+        var store = new SettingsStore(folder.Path);
+        File.WriteAllText(store.FilePath, "{\"warnGames\": secret-text}");
+        store.Load(out var problems);
+        Assert.DoesNotContain("secret", string.Concat(problems));
+    }
+
+    [Fact]
+    public void Out_of_range_values_go_back_to_their_defaults_and_the_rest_is_kept()
+    {
+        using var folder = new TempFolder();
+        var store = new SettingsStore(folder.Path);
+        File.WriteAllText(store.FilePath, """
+            {"version": 7, "somethingNew": true, "enabled": false, "leftStickDeadZone": 51, "rightStickDeadZone": 12, "leftTriggerDeadZone": -1,
+             "rumbleStrength": 101, "bluetoothIdleMinutes": 1000000, "buttons": {"Cross": "B", "Circle": 77}, "warnGames": ["ok.exe", "C:\\bad.exe", "OK.EXE", ""]}
+            """, Encoding.UTF8);
+        Settings s = store.Load(out var problems);
+
+        Assert.True(problems.Count == 7, string.Join("\n", problems));
+        Assert.Equal((Settings.CurrentVersion, false, 0, 12, 0, 100, 0),
+            (s.Version, s.Enabled, s.LeftStickDeadZone, s.RightStickDeadZone, s.LeftTriggerDeadZone, s.RumbleStrength, s.BluetoothIdleMinutes));
+        Assert.Equal((XboxButton.B, XboxButton.B, XboxButton.Y), (s.Buttons[DualSenseButton.Cross], s.Buttons[DualSenseButton.Circle], s.Buttons[DualSenseButton.Triangle]));
+        Assert.Equal(["ok.exe"], s.WarnGames);
+    }
+
+    [Fact]
+    public void Fields_missing_from_an_older_file_get_their_defaults()
+    {
+        using var folder = new TempFolder();
+        var store = new SettingsStore(folder.Path);
+        File.WriteAllText(store.FilePath, "{\"lightBar\": {}}");
+        Settings s = store.Load(out var problems), d = new();
+        Assert.Empty(problems);
+        Assert.Equal(d.Buttons, s.Buttons);
+        Assert.Equal(d with { Buttons = s.Buttons, WarnGames = s.WarnGames }, s);
+    }
+
+    [Theory]
+    [InlineData("..\\a.exe"), InlineData("a/b.exe"), InlineData("a:b"), InlineData(".."), InlineData("a\nb"), InlineData("  ")]
+    public void Game_entries_must_be_plain_file_names(string name)
+    {
+        var problems = new List<string>();
+        Assert.Empty(SettingsValidator.Clean(new Settings { WarnGames = [name] }, problems).WarnGames);
+        Assert.Single(problems);
+    }
+}
