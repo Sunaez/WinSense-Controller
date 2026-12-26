@@ -292,7 +292,7 @@ public sealed class PumpTests : IDisposable
 
         byte[] release = pad.NextWritten()!;
         Assert.Equal((0x02, 0x02), (release[1 + 38], release[1 + 41]));
-        Assert.Equal((0, 160, 0), Colour(pad.NextWritten())); // one green flash, then dark, then the usual blue
+        Assert.Equal((153, 0, 76), Colour(pad.NextWritten())); // one pink flash, then dark, then the usual blue
         Assert.Equal((0, 0, 0), Colour(pad.NextWritten()));
         Assert.Equal((0, 0, 64), Colour(pad.NextWritten()));
         Assert.Null(pad.NextWritten(300));
@@ -303,7 +303,7 @@ public sealed class PumpTests : IDisposable
         var time = Stopwatch.StartNew();
         for (int i = 0; i < 16; i++) Assert.Equal(i % 2 == 0 ? 255 : 0, xbox.Next().RightTrigger);
         Assert.InRange(time.ElapsedMilliseconds, 850, 1100);   // the 16th change is due after 938 ms
-        Assert.Equal((0, 160, 0), Colour(pad.NextWritten()));
+        Assert.Equal((153, 0, 76), Colour(pad.NextWritten()));
 
         pump.SetOptions(PadOptions.Default);                   // as when the PC is locked
         Assert.Equal(255, LastSubmitted().RightTrigger);
@@ -324,17 +324,28 @@ public sealed class PumpTests : IDisposable
     [Fact]
     public void After_turbo_a_chosen_colour_comes_back()
     {
-        var own = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3 };
+        var own = new LightBar { Change = true, Red = 0, Green = 255, Blue = 0 };
         FakePad pad = Start(options: PadOptions.Default with { Turbo = true, LightBar = own }, model: PadModel.DualShock4);
         (byte, byte, byte) Next() => pad.NextWritten() is { } r ? (r[6], r[7], r[8]) : default;
-        Assert.Equal((1, 2, 3), Next());
+        Assert.Equal((0, 255, 0), Next());
         pad.Send(Reports.Make(Kind.Ds4Usb));
         pad.Send(Reports.Make(Kind.Ds4Usb, c: 0x01));
         pad.Send(Reports.Make(Kind.Ds4Usb, c: 0x01, l2: 255));
         pad.Send(Reports.Make(Kind.Ds4Usb));
-        Assert.Equal((0, 160, 0), Next());
+        Assert.Equal((0, 128, 255), Next());                   // a quarter of the way round from green
         Assert.Equal((0, 0, 0), Next());
-        Assert.Equal((1, 2, 3), Next());
+        Assert.Equal((0, 255, 0), Next());
+
+        // Three more steps end at off: that is the chosen colour, with no flash of its own.
+        for (int i = 0; i < 3; i++)
+        {
+            pad.Send(Reports.Make(Kind.Ds4Usb, c: 0x01));
+            pad.Send(Reports.Make(Kind.Ds4Usb, c: 0x01, l2: 255));
+        }
+        pad.Send(Reports.Make(Kind.Ds4Usb));
+        (byte, byte, byte) last = (0, 255, 0);
+        while (pad.NextWritten(700) is { } r) last = (r[6], r[7], r[8]);
+        Assert.Equal((0, 255, 0), last);
     }
 
     [Theory]

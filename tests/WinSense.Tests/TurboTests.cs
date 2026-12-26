@@ -120,7 +120,7 @@ public class TurboTests
     }
 
     [Theory]
-    [InlineData(1, Turbo.Light.Slow, 1), InlineData(2, Turbo.Light.Medium, 2), InlineData(3, Turbo.Light.Fast, 3), InlineData(4, Turbo.Light.Off, 1)]
+    [InlineData(1, Turbo.Light.Slow, 1), InlineData(2, Turbo.Light.Medium, 2), InlineData(3, Turbo.Light.Fast, 3)]
     public void Choosing_flashes_the_light_once_per_step_and_then_stops(int steps, Turbo.Light colour, int flashes)
     {
         Choose(steps);
@@ -128,6 +128,16 @@ public class TurboTests
         Assert.Equal(flashes, seen.Count(l => l != Turbo.Light.Dark && l != Turbo.Light.Normal));
         Assert.All(seen, l => Assert.Contains(l, new[] { colour, Turbo.Light.Dark, Turbo.Light.Normal }));
         Assert.Equal(Turbo.Light.Normal, seen[^1]);
+        Assert.False(turbo.Busy);
+    }
+
+    [Fact]
+    public void Off_goes_straight_back_to_the_normal_colour()
+    {
+        Choose(3);
+        Watch(100, () => Send());
+        Choose(1);
+        Assert.Equal([Turbo.Light.Normal], Watch(2000, () => Send()));
         Assert.False(turbo.Busy);
     }
 

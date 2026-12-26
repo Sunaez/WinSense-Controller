@@ -9,6 +9,9 @@ enum Fix { TurnOff, TurnOn, TryAgain, RepairDriver, StartService }
 /// <summary>The one sentence that answers "is it working?", and the one button that helps.</summary>
 sealed record StatusText(Mark Mark, string Sentence, string? Detail, string Button, Fix Fix)
 {
+    /// <summary>The same in a word or two.</summary>
+    public string Word => Mark switch { Mark.Working => "Working", Mark.Waiting => "Ready", Mark.Off => "Off", _ => "Needs attention" };
+
     /// <param name="status">Null when the service isn't running.</param>
     public static StatusText For(StatusReport? status) => status switch
     {

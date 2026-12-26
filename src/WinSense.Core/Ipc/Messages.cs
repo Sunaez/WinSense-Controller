@@ -34,8 +34,10 @@ public sealed record Request
     public Settings? Settings { get; set; }
     /// <summary>For <see cref="RequestType.SetPower"/>.</summary>
     public PowerMode? Power { get; set; }
-    /// <summary>For <see cref="RequestType.TestRumble"/> and <see cref="RequestType.SubscribeInput"/>: 1 to 4. A subscription to 0 stops it.</summary>
+    /// <summary>For <see cref="RequestType.TestRumble"/>: 1 to 4.</summary>
     public int? Controller { get; set; }
+    /// <summary>For <see cref="RequestType.SubscribeInput"/>: true to see every controller live, false to stop.</summary>
+    public bool? Live { get; set; }
 }
 
 public enum ResponseType
@@ -57,7 +59,8 @@ public sealed record Response
     public string? Error { get; set; }
     public StatusReport? Status { get; set; }
     public Settings? Settings { get; set; }
-    public LiveInput? Input { get; set; }
+    /// <summary>Every controller that can be shown. Empty when there is nothing to show.</summary>
+    public LiveInput[]? Input { get; set; }
 }
 
 public enum ServiceState

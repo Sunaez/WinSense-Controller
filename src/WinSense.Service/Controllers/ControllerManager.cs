@@ -136,10 +136,15 @@ sealed class ControllerManager
 
     public bool TestRumble(int id) => Find(id)?.TestRumble() ?? false;
 
-    public bool TryGetLive(int id, out PadState live)
+    /// <summary>What every working controller is doing now, in order of number.</summary>
+    public List<(int Id, PadState State)> GetLive()
     {
-        live = default;
-        return Find(id)?.TryGetLive(out live) ?? false;
+        var all = new List<(int Id, PadState)>();
+        lock (gate)
+            foreach (ControllerSession s in sessions.Values)
+                if (s.TryGetLive(out PadState live)) all.Add((s.Id, live));
+        all.Sort((a, b) => a.Id - b.Id);
+        return all;
     }
 
     /// <summary>Fills in everything about the controllers. The caller adds the rest.</summary>
@@ -184,13 +189,14 @@ sealed class ControllerManager
     // Call while holding the gate.
     PadOptions OptionsFor(ControllerSession session) => OptionsFor(session.Key, NumberFor(session));
 
-    PadOptions OptionsFor(string? key, int number)
+    internal PadOptions OptionsFor(string? key, int number)
     {
-        InputProfile profile = locked && settings.StandardLayoutWhenLocked ? InputProfile.Standard : new InputProfile(settings, key);
-        return new PadOptions(profile, settings.RumbleStrength, settings.LightBar, settings.BluetoothIdleMinutes)
+        PadSettings own = settings.For(key);
+        InputProfile profile = locked && settings.StandardLayoutWhenLocked ? InputProfile.Standard : new InputProfile(own);
+        return new PadOptions(profile, own.RumbleStrength, own.LightBar, own.BluetoothIdleMinutes)
         {
             Number = number,
-            Turbo = settings.Turbo && !locked, // it could get in the way of a PIN
+            Turbo = own.Turbo && !locked, // it could get in the way of a PIN
         };
     }
 

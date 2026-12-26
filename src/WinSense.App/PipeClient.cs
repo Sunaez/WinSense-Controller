@@ -15,8 +15,8 @@ interface IServiceClient
     /// <exception cref="ProtocolException">The service refused, with the reason in plain words.</exception>
     Task<Response> AskAsync(Request request);
 
-    /// <summary>Live input for the watched controller. Raised on any thread. Controller 0 means there is nothing to show.</summary>
-    event Action<LiveInput>? Input;
+    /// <summary>Live input of every controller while it is asked for. Raised on any thread. Empty means there is nothing to show.</summary>
+    event Action<LiveInput[]>? Input;
 }
 
 /// <summary>One connection to the service, opened when needed and opened again after a failure.</summary>
@@ -26,17 +26,18 @@ sealed class PipeClient(string pipeName = Protocol.PipeName) : IServiceClient
 
     readonly SemaphoreSlim gate = new(1);
     Connection? connection;
-    int lastId, watching;
+    int lastId;
+    bool watching;
 
-    public event Action<LiveInput>? Input;
+    public event Action<LiveInput[]>? Input;
 
     public async Task<Response> AskAsync(Request request)
     {
         bool subscribing = request.Type == RequestType.SubscribeInput;
-        if (subscribing) watching = 0; // so a new connection doesn't ask for it a second time
+        if (subscribing) watching = false; // so a new connection doesn't ask for it a second time
         Connection link = await ConnectAsync().ConfigureAwait(false);
         Response answer = await link.AskAsync(request with { Id = Interlocked.Increment(ref lastId) }).ConfigureAwait(false);
-        if (subscribing && answer.Type != ResponseType.Error) watching = request.Controller ?? 0;
+        if (subscribing && answer.Type != ResponseType.Error) watching = request.Live ?? false;
         return answer.Type == ResponseType.Error ? throw new ProtocolException(answer.Error ?? "The service couldn't do that.") : answer;
     }
 
@@ -55,8 +56,8 @@ sealed class PipeClient(string pipeName = Protocol.PipeName) : IServiceClient
                 throw new ServiceUnavailableException();
             }
             connection = new Connection(pipe, input => Input?.Invoke(input));
-            // The service restarted while the Controller page was open.
-            if (watching != 0) _ = connection.AskAsync(new Request { Type = RequestType.SubscribeInput, Controller = watching, Id = Interlocked.Increment(ref lastId) })
+            // The service restarted while the Controllers page was open.
+            if (watching) _ = connection.AskAsync(new Request { Type = RequestType.SubscribeInput, Live = true, Id = Interlocked.Increment(ref lastId) })
                 .ContinueWith(t => t.Exception, TaskScheduler.Default);
             return connection;
         }
@@ -66,14 +67,14 @@ sealed class PipeClient(string pipeName = Protocol.PipeName) : IServiceClient
     sealed class Connection
     {
         readonly NamedPipeClientStream pipe;
-        readonly Action<LiveInput> input;
+        readonly Action<LiveInput[]> input;
         readonly SemaphoreSlim sending = new(1);
         readonly ConcurrentDictionary<int, TaskCompletionSource<Response>> waiting = new();
         volatile bool ended;
 
         public bool Ended => ended;
 
-        public Connection(NamedPipeClientStream pipe, Action<LiveInput> input)
+        public Connection(NamedPipeClientStream pipe, Action<LiveInput[]> input)
         {
             (this.pipe, this.input) = (pipe, input);
             _ = ReadAsync();

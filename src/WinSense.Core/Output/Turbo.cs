@@ -12,7 +12,7 @@ public sealed class Turbo
     public static ReadOnlySpan<int> Rates => [0, 8, 12, 20];
 
     /// <summary>What the light bar should show instead of its normal colour.</summary>
-    public enum Light { Normal, Dark, Slow, Medium, Fast, Off }
+    public enum Light { Normal, Dark, Slow, Medium, Fast }
 
     // A firm pull counts, and it must be let go of properly before the next one.
     const int Pull = 100, Release = 40;
@@ -21,7 +21,7 @@ public sealed class Turbo
     // PS waits for a possible trigger pull. A tap is sent when it is let go of, a long hold after a second.
     const int HoldMs = 1000, TapMs = 60;
     // Three flashes a second at most, because faster ones can be harmful to people with photosensitive epilepsy.
-    const int BlinkMs = 340, LitMs = 170, PauseMs = 510, OffMs = 700, LingerMs = 600;
+    const int BlinkMs = 340, LitMs = 170, PauseMs = 510, LingerMs = 600;
 
     struct Side
     {
@@ -93,7 +93,9 @@ public sealed class Turbo
             {
                 psUsed = true;
                 side.Step = (side.Step + 1) % Rates.Length;
-                (shownStep, shownSince) = (side.Step, now);
+                // Off shows nothing but the normal colour, at once.
+                if (side.Step == 0) (shownStep, usedUntil) = (-1, now);
+                else (shownStep, shownSince) = (side.Step, now);
             }
         }
         if (side.Hidden) trigger = 0;
@@ -119,14 +121,14 @@ public sealed class Turbo
 
     /// <summary>
     /// The step is shown by colour and by the number of flashes: 1 for the slowest and 3 for the fastest. Once when it is
-    /// chosen, and again and again while it is in use. Off is one long flash.
+    /// chosen, and again and again while it is in use. Off is the normal colour.
     /// </summary>
     public Light LightAt(long now)
     {
         if (shownStep >= 0)
         {
             long t = now - shownSince;
-            if (t < (shownStep == 0 ? OffMs : shownStep * BlinkMs)) return shownStep == 0 ? Light.Off : Blink(shownStep, t);
+            if (t < shownStep * BlinkMs) return Blink(shownStep, t);
             shownStep = -1;
         }
         if (left.Firing || right.Firing)

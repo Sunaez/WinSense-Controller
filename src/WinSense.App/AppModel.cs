@@ -13,13 +13,12 @@ sealed class AppModel
     readonly IServiceClient client;
     readonly DispatcherTimer poll = new() { Interval = Seen };
     readonly DispatcherTimer save = new() { Interval = TimeSpan.FromMilliseconds(SaveDelayMs) };
-    bool refreshing, keepWatching;
-    int watching;
+    bool refreshing, keepWatching, watching;
 
     public AppModel(IServiceClient client)
     {
         this.client = client;
-        client.Input += input => save.Dispatcher.BeginInvoke(() => { if (watching != 0) Input?.Invoke(input); });
+        client.Input += input => save.Dispatcher.BeginInvoke(() => { if (watching) Input?.Invoke(input); });
         poll.Tick += async (_, _) => await RefreshAsync();
         save.Tick += async (_, _) => await SaveNowAsync();
     }
@@ -40,7 +39,7 @@ sealed class AppModel
     public event Action? SettingsEdited;
     /// <summary>Null when saved, or the reason they weren't.</summary>
     public event Action<string?>? SettingsSaved;
-    public event Action<LiveInput>? Input;
+    public event Action<LiveInput[]>? Input;
 
     /// <summary>For the tray icon: keep asking now and then while the window can't be seen.</summary>
     public void KeepWatching()
@@ -121,19 +120,19 @@ sealed class AppModel
         return problem;
     }
 
-    /// <summary>Shows a controller live, or stops with 0.</summary>
-    public void Watch(int controller)
+    /// <summary>Shows the controllers live, or stops.</summary>
+    public void Watch(bool live)
     {
-        if (watching == controller) return;
-        watching = controller;
+        if (watching == live) return;
+        watching = live;
         _ = SendAsync();
 
         async Task SendAsync()
         {
-            try { await client.AskAsync(new Request { Type = RequestType.SubscribeInput, Controller = controller }); }
+            try { await client.AskAsync(new Request { Type = RequestType.SubscribeInput, Live = live }); }
             catch (Exception e) when (e is ServiceUnavailableException or ProtocolException)
             {
-                if (watching == controller) watching = 0; // tried again at the next status
+                if (watching == live) watching = false; // tried again at the next status
             }
         }
     }

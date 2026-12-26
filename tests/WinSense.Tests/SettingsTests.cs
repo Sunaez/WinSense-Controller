@@ -1,3 +1,4 @@
+using WinSense.Core.Ipc;
 using System.Text;
 using WinSense.Core.Config;
 using WinSense.Core.Input;
@@ -37,7 +38,7 @@ public class SettingsTests
     public void Everything_survives_saving_and_loading()
     {
         using var folder = new TempFolder();
-        var buttons = Settings.StandardButtons();
+        var buttons = PadSettings.StandardButtons();
         buttons[PadButton.Cross] = XboxButton.B;
         buttons[PadButton.Mic] = XboxButton.Xbox;
         var saved = new Settings
@@ -46,7 +47,7 @@ public class SettingsTests
             RumbleStrength = 55, Buttons = buttons, LightBar = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3, Brightness = 40 },
             BluetoothIdleMinutes = 15, StandardLayoutWhenLocked = false, OpenTrayAtSignIn = false,
             NotifyConnected = true, NotifyLowBattery = true, NotifyProblem = false, WarnGames = ["game.exe", "Other Game.exe"], Turbo = false,
-            Controllers = new() { ["0123456789abcdef"] = new PadTuning { LeftStickDeadZone = 5, TriggerFullPress = 50 } },
+            Controllers = new() { ["0123456789abcdef"] = new PadSettings { LeftStickDeadZone = 5, TriggerFullPress = 50, RumbleStrength = 20, SwapSticks = true, LeftStickCircular = true, Buttons = buttons, BluetoothIdleMinutes = 5 } },
         };
         var store = new SettingsStore(folder.Path);
         store.Save(new Settings()); // saving over an existing file
@@ -56,7 +57,9 @@ public class SettingsTests
         Assert.Empty(problems);
         Assert.Equal(saved.Buttons, loaded.Buttons);
         Assert.Equal(saved.WarnGames, loaded.WarnGames);
-        Assert.Equal(saved.Controllers, loaded.Controllers);
+        var (key, own) = Assert.Single(loaded.Controllers);
+        Assert.Equal(buttons, own.Buttons);
+        Assert.Equal(saved.Controllers[key] with { Buttons = own.Buttons }, own);
         Assert.Equal(saved with { Buttons = loaded.Buttons, WarnGames = loaded.WarnGames, Controllers = loaded.Controllers }, loaded);
         Assert.Equal(["settings.json"], Directory.GetFiles(folder.Path).Select(Path.GetFileName));
     }
@@ -195,18 +198,60 @@ public class SettingsTests
     }
 
     [Fact]
-    public void Controllers_have_their_own_dead_zones_and_the_others_share_theirs()
+    public void Each_controller_has_its_own_settings_and_new_ones_start_with_the_shared_ones()
     {
         string mine = PadKey.For(0xA1B2C3D4E5F6)!;
-        Settings s = new Settings { LeftStickDeadZone = 7, SwapSticks = true };
-        s = s.WithTuning(mine, s.TuningFor(mine) with { TriggerFullPress = 40 });
-        Assert.Equal((7, 40), (s.TuningFor(mine).LeftStickDeadZone, s.TuningFor(mine).TriggerFullPress));
-        Assert.Equal((7, 100), (s.TuningFor(null).LeftStickDeadZone, s.TuningFor("other").TriggerFullPress));
-        s = s.WithTuning(null, s.TuningFor(null) with { LeftStickDeadZone = 20 });
-        Assert.Equal((7, 20), (s.TuningFor(mine).LeftStickDeadZone, s.LeftStickDeadZone));
+        Settings s = new() { LeftStickDeadZone = 7, WorkBeforeSignIn = false };
+        Assert.Same(s, s.For(mine));
+        s = s.With(mine, p => (p with { TriggerFullPress = 40, RumbleStrength = 10 }).WithButton(PadButton.Cross, XboxButton.B));
+        Assert.Equal((7, 40, 10, XboxButton.B), (s.For(mine).LeftStickDeadZone, s.For(mine).TriggerFullPress, s.For(mine).RumbleStrength, s.For(mine).Buttons[PadButton.Cross]));
+        Assert.Equal((7, 100, 100, XboxButton.A), (s.LeftStickDeadZone, s.TriggerFullPress, s.For("other").RumbleStrength, s.Buttons[PadButton.Cross]));
+        Assert.False(s.For(mine) is Settings); // or the file would hold everything twice
+
+        s = s.With(null, p => p with { LeftStickDeadZone = 20 });
+        Assert.Equal((7, 20, false), (s.For(mine).LeftStickDeadZone, s.For(null).LeftStickDeadZone, s.WorkBeforeSignIn));
         var half = new PadState { RightTrigger = 110 };
-        Assert.Equal((255, 110), (new InputProfile(s, mine).Map(half).RightTrigger, new InputProfile(s, PadKey.For(5)).Map(half).RightTrigger));
-        Assert.Equal(20, s.WithoutTuning(mine).TuningFor(mine).LeftStickDeadZone);
+        Assert.Equal((255, 110), (new InputProfile(s.For(mine)).Map(half).RightTrigger, new InputProfile(s.For(PadKey.For(5))).Map(half).RightTrigger));
+
+        s = s.With(mine, p => p.Standard()).With(null, p => p.Standard());
+        Assert.Equal(new PadSettings() with { Buttons = s.For(mine).Buttons }, s.For(mine));
+        Assert.Equal(PadSettings.StandardButtons(), s.For(mine).Buttons);
+        Assert.Equal((0, false), (s.LeftStickDeadZone, s.WorkBeforeSignIn));
+    }
+
+    [Fact]
+    public void A_new_controller_beyond_the_most_that_are_kept_replaces_the_oldest_and_still_fits_in_one_message()
+    {
+        Settings s = new();
+        for (uint i = 1; i <= Settings.MaxControllers + 1; i++) s = s.With(PadKey.For(i), p => p with { LightBar = new LightBar { Change = true, Red = 255, Green = 255 } });
+        Assert.Equal(Settings.MaxControllers, s.Controllers.Count);
+        Assert.False(s.Controllers.ContainsKey(PadKey.For(1)!));
+        Assert.True(s.Controllers.ContainsKey(PadKey.For(Settings.MaxControllers + 1)!));
+        s = s with { WarnGames = [.. Enumerable.Range(0, 100).Select(i => new string('x', 90) + i)] };
+        Assert.InRange(Protocol.Encode(new Request { Type = RequestType.SetSettings, Settings = s }).Length, 1, Protocol.MaxMessage);
+    }
+
+    [Fact]
+    public void Controllers_set_up_with_0_5_0_keep_what_they_did()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("settings.json"), """
+            { "version": 1, "leftStickDeadZone": 3, "swapSticks": true, "rumbleStrength": 42, "turbo": false, "bluetoothIdleMinutes": 15, "buttons": { "Cross": "B" },
+              "lightBar": { "change": true, "red": 9, "green": 8, "blue": 7, "brightness": 50 },
+              "controllers": { "0123456789abcdef": { "leftStickDeadZone": 12, "rightStickDeadZone": 0, "leftTriggerDeadZone": 0, "rightTriggerDeadZone": 4, "triggerFullPress": 60 } } }
+            """);
+        var store = new SettingsStore(folder.Path);
+        Settings s = store.Load(out List<string> problems);
+        Assert.Empty(problems);
+        PadSettings own = s.Controllers["0123456789abcdef"];
+        Assert.Equal((12, 4, 60), (own.LeftStickDeadZone, own.RightTriggerDeadZone, own.TriggerFullPress));
+        Assert.Equal((true, 42, false, 15, XboxButton.B), (own.SwapSticks, own.RumbleStrength, own.Turbo, own.BluetoothIdleMinutes, own.Buttons[PadButton.Cross]));
+        Assert.Equal(new LightBar { Change = true, Red = 9, Green = 8, Blue = 7, Brightness = 50 }, own.LightBar);
+
+        // Once saved, it isn't filled in from the shared ones a second time.
+        store.Save(s.With("0123456789abcdef", p => p with { RumbleStrength = 100, SwapSticks = false }));
+        own = store.Load(out _).Controllers["0123456789abcdef"];
+        Assert.Equal((100, false, 12), (own.RumbleStrength, own.SwapSticks, own.LeftStickDeadZone));
     }
 
     [Fact]
@@ -215,14 +260,16 @@ public class SettingsTests
         var problems = new List<string>();
         Settings s = SettingsValidator.Clean(new Settings { Controllers = new()
         {
-            ["../../evil"] = new(), ["0123456789abcdef"] = new() { LeftStickDeadZone = 99, RightStickDeadZone = 9 }, ["1123456789abcdef"] = null!,
+            ["../../evil"] = new(), ["0123456789abcdef"] = new() { LeftStickDeadZone = 99, RightStickDeadZone = 9, RumbleStrength = 300, LightBar = null!, Buttons = null! }, ["1123456789abcdef"] = null!,
         } }, problems);
-        Assert.Equal(3, problems.Count);
-        Assert.Equal((0, 9), (s.Controllers.Single().Value.LeftStickDeadZone, s.Controllers.Single().Value.RightStickDeadZone));
+        Assert.True(problems.Count >= 5, string.Join("\n", problems));
+        PadSettings kept = s.Controllers.Single().Value;
+        Assert.Equal((0, 9, 100, new LightBar()), (kept.LeftStickDeadZone, kept.RightStickDeadZone, kept.RumbleStrength, kept.LightBar));
+        new InputProfile(kept); // would throw if the buttons were unusable
 
         problems.Clear();
-        s = SettingsValidator.Clean(new Settings { Controllers = Enumerable.Range(1, 60).ToDictionary(i => PadKey.For((ulong)i)!, _ => new PadTuning()) }, problems);
-        Assert.Equal((SettingsValidator.MaxOwnTunings, 1), (s.Controllers.Count, problems.Count));
+        s = SettingsValidator.Clean(new Settings { Controllers = Enumerable.Range(1, 60).ToDictionary(i => PadKey.For((ulong)i)!, _ => new PadSettings()) }, problems);
+        Assert.Equal((Settings.MaxControllers, 1), (s.Controllers.Count, problems.Count));
     }
 
     [Fact]

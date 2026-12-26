@@ -13,7 +13,7 @@ public sealed class ProtocolException(string message) : Exception(message);
 public static class Protocol
 {
     public const string PipeName = "WinSenseController";
-    public const int Version = 1;
+    public const int Version = 2;
     public const int MaxMessage = 64 * 1024;
     public const int MaxControllers = 4;
 
@@ -87,7 +87,7 @@ public static class Protocol
             case RequestType.TestRumble:
                 return r.Controller is >= 1 and <= MaxControllers ? "" : "The controller number wasn't valid.";
             case RequestType.SubscribeInput:
-                return r.Controller is >= 0 and <= MaxControllers ? "" : "The controller number wasn't valid.";
+                return r.Live is not null ? "" : "The live view choice was missing.";
             default:
                 return "";
         }

@@ -11,8 +11,8 @@ interface IPipeHandler
     /// <summary>Answers a request that has already been checked. The Id is filled in by the caller.</summary>
     Task<Response> HandleAsync(Request request);
 
-    /// <summary>Null when there is nothing to show, or when this client must not see it.</summary>
-    LiveInput? GetLive(int controller, uint? clientSession);
+    /// <summary>Every controller. Empty when there is nothing to show, or when this client must not see it.</summary>
+    LiveInput[] GetLive(uint? clientSession);
 }
 
 /// <summary>
@@ -111,8 +111,8 @@ sealed class PipeServer(string name, IPipeHandler handler, ILog log)
                 Response response;
                 if (request.Type == RequestType.SubscribeInput)
                 {
-                    client.Watching = request.Controller!.Value;
-                    if (client.Watching == 0) await live.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    client.Watching = request.Live!.Value;
+                    if (!client.Watching) await live.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                     else if (live.IsCompleted) live = LiveAsync(client, session, ended);
                     response = new Response { Type = ResponseType.Ok };
                 }
@@ -150,12 +150,11 @@ sealed class PipeServer(string name, IPipeHandler handler, ILog log)
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(LiveIntervalMs));
-            LiveInput? last = null;
-            while (client.Watching is var controller && controller != 0)
+            LiveInput[]? last = null;
+            while (client.Watching)
             {
-                // Controller 0 tells the app that there is nothing to show right now.
-                LiveInput now = handler.GetLive(controller, session) ?? new LiveInput();
-                if (now != last) await client.SendAsync(new Response { Type = ResponseType.Input, Input = now }).ConfigureAwait(false);
+                LiveInput[] now = handler.GetLive(session);
+                if (last is null || !now.AsSpan().SequenceEqual(last)) await client.SendAsync(new Response { Type = ResponseType.Input, Input = now }).ConfigureAwait(false);
                 last = now;
                 await timer.WaitForNextTickAsync(connection.Token).ConfigureAwait(false);
             }
@@ -170,10 +169,10 @@ sealed class PipeServer(string name, IPipeHandler handler, ILog log)
     sealed class Client(NamedPipeServerStream pipe, CancellationToken ended)
     {
         readonly SemaphoreSlim sending = new(1);
-        volatile int watching;
+        volatile bool watching;
 
-        /// <summary>The controller shown live, or 0.</summary>
-        public int Watching { get => watching; set => watching = value; }
+        /// <summary>Whether the live view is open.</summary>
+        public bool Watching { get => watching; set => watching = value; }
 
         /// <summary>Gives up on, and thereby ends, a client that isn't reading.</summary>
         public async Task SendAsync(Response response)

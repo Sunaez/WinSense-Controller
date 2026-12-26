@@ -21,10 +21,10 @@ public sealed class PipeTests : IDisposable
             _ => Task.FromResult(new Response { Type = ResponseType.Ok }),
         };
 
-        public LiveInput? GetLive(int controller, uint? clientSession)
+        public LiveInput[] GetLive(uint? clientSession)
         {
             int n = Interlocked.Increment(ref LiveCalls);
-            return controller > 1 ? null : new LiveInput { Controller = controller, Buttons = Moving ? (uint)n : 0 };
+            return [new LiveInput { Controller = 1 }, new LiveInput { Controller = 2, Buttons = Moving ? (uint)n : 0 }];
         }
     }
 
@@ -101,19 +101,20 @@ public sealed class PipeTests : IDisposable
     public async Task Live_input_is_limited_to_30_a_second_and_stops_when_asked()
     {
         using TestClient client = new(name);
-        await client.AskAsync(RequestType.SubscribeInput, r => r with { Controller = 1 });
+        await client.AskAsync(RequestType.SubscribeInput, r => r with { Live = true });
         var time = Stopwatch.StartNew();
         int updates = 0;
         while (time.ElapsedMilliseconds < 2000)
             if ((await client.ReadAsync())!.Type == ResponseType.Input) updates++;
         Assert.InRange(updates, 20, 60);
 
-        await client.AskAsync(RequestType.SubscribeInput, r => r with { Controller = 0 });
+        await client.AskAsync(RequestType.SubscribeInput, r => r with { Live = false });
         int calls = handler.LiveCalls;
         await Task.Delay(300, TestContext.Current.CancellationToken);
         Assert.Equal(calls, handler.LiveCalls);
-        await client.AskAsync(RequestType.SubscribeInput, r => r with { Controller = 1 }); // and it can start again
-        Assert.Equal(ResponseType.Input, (await client.ReadAsync())!.Type);
+        await client.AskAsync(RequestType.SubscribeInput, r => r with { Live = true }); // and it can start again
+        Response live = (await client.ReadAsync())!;
+        Assert.Equal((ResponseType.Input, 2), (live.Type, live.Input!.Length)); // both controllers in one message
     }
 
     [Fact]
@@ -121,7 +122,7 @@ public sealed class PipeTests : IDisposable
     {
         handler.Moving = false;
         using TestClient client = new(name);
-        await client.AskAsync(RequestType.SubscribeInput, r => r with { Controller = 1 });
+        await client.AskAsync(RequestType.SubscribeInput, r => r with { Live = true });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
         {
             for (int i = 0; i < 3; i++) await client.ReadAsync(400);
@@ -132,7 +133,7 @@ public sealed class PipeTests : IDisposable
     public async Task An_app_that_stops_reading_is_dropped_and_others_carry_on()
     {
         using TestClient stuck = new(name), good = new(name);
-        await stuck.AskAsync(RequestType.SubscribeInput, r => r with { Controller = 1 });
+        await stuck.AskAsync(RequestType.SubscribeInput, r => r with { Live = true });
         var time = Stopwatch.StartNew();
         while (time.ElapsedMilliseconds < 5000)
         {

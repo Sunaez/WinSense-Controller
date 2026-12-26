@@ -5,106 +5,126 @@ using WinSense.Core.Ipc;
 
 namespace WinSense.App;
 
-/// <summary>An original drawing of a gamepad that lights up as it is used.</summary>
+/// <summary>A drawing of a controller that moves and lights up as the real one is used.</summary>
 sealed class GamepadView : FrameworkElement
 {
-    const double DrawingWidth = 320, DrawingHeight = 204;
-
-    static readonly Geometry Body = Geometry.Parse(
-        "M104,50 C82,46 62,52 52,72 C36,104 22,150 24,176 C26,200 50,204 66,184 L88,158 C94,150 100,148 110,148 " +
-        "L210,148 C220,148 226,150 232,158 L254,184 C270,204 294,200 296,176 C298,150 284,104 268,72 C258,52 238,46 216,50 Z");
-
-    LiveInput? input;
     PadModel model;
+    LiveInput? input;
+    Brush colour = Palette.Accent(1, null);
+    int number;
+    PadButton? pointed;
+    IReadOnlySet<PadButton> changed = new HashSet<PadButton>();
 
-    /// <summary>A DualShock 4 has no mic button.</summary>
-    public PadModel Model
-    {
-        get => model;
-        set { if (model != value) { model = value; InvalidateVisual(); } }
-    }
-
+    /// <summary>A DualShock 4 has no mic button and one touchpad button.</summary>
+    public PadModel Model { get => model; set => Set(ref model, value); }
     /// <summary>Null when there is nothing to show.</summary>
-    public LiveInput? Input
+    public LiveInput? Input { get => input; set => Set(ref input, value); }
+    /// <summary>The light bar beside the touchpad, and whatever is being used.</summary>
+    public Brush Colour { get => colour; set => Set(ref colour, value); }
+    /// <summary>Shown the way the controller does it, on the small lights below the touchpad. 0 for none.</summary>
+    public int Number { get => number; set => Set(ref number, value); }
+    /// <summary>The button the mouse or the keyboard is on.</summary>
+    public PadButton? Pointed { get => pointed; set => Set(ref pointed, value); }
+    /// <summary>Buttons that don't do what they normally do. They get a brighter outline.</summary>
+    public IReadOnlySet<PadButton> Changed { get => changed; set => Set(ref changed, value); }
+
+    void Set<T>(ref T field, T value)
     {
-        get => input;
-        set { input = value; InvalidateVisual(); }
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size available)
     {
-        double scale = Math.Min(available.Width / DrawingWidth, available.Height / DrawingHeight);
+        double scale = Math.Min(available.Width / PadShapes.Width, available.Height / PadShapes.Height);
         if (double.IsInfinity(scale)) scale = 1;
-        return new Size(DrawingWidth * scale, DrawingHeight * scale);
+        return new Size(PadShapes.Width * scale, PadShapes.Height * scale);
     }
 
     protected override void OnRender(DrawingContext dc)
     {
-        double scale = Math.Min(ActualWidth / DrawingWidth, ActualHeight / DrawingHeight);
+        double scale = Math.Min(ActualWidth / PadShapes.Width, ActualHeight / PadShapes.Height);
         if (scale <= 0) return;
+        dc.PushTransform(new TranslateTransform((ActualWidth - PadShapes.Width * scale) / 2, 0));
         dc.PushTransform(new ScaleTransform(scale, scale));
 
-        Brush lit = Ui.Brush("Accent"), panel = Ui.Brush("Raised");
-        var outline = new Pen(Ui.Brush(input is null ? "Edge" : "Soft"), 1.75) { LineJoin = PenLineJoin.Round };
-        Brush Fill(PadButton b) => Pressed(b) ? lit : panel;
-        void Pill(PadButton b, double x, double y, double w, double h, double r) => dc.DrawRoundedRectangle(Fill(b), outline, new Rect(x, y, w, h), r, r);
-        void Dot(PadButton b, double x, double y, double r) => dc.DrawEllipse(Fill(b), outline, new Point(x, y), r, r);
+        // Lines keep a readable width in the small pictures too.
+        double thin = Math.Max(1.5, 1 / scale);
+        Brush shell = Ui.Brush("Shell"), hole = Ui.Brush("Back"), ink = Ui.Brush("Ink");
+        var line = new Pen(Ui.Brush("Edge"), thin) { LineJoin = PenLineJoin.Round };
+        var changedLine = new Pen(ink, thin * 1.35) { LineJoin = PenLineJoin.Round };
+        var pointedLine = new Pen(colour, thin * 1.9) { LineJoin = PenLineJoin.Round };
+        Pen Line(PadButton b) => pointed == b ? pointedLine : changed.Contains(b) ? changedLine : line;
+        Brush Fill(PadButton b, Brush normal) => Pressed(b) ? colour : normal;
+        void Pill(PadButton b, double x, double y, double w, double h, double r) => dc.DrawRoundedRectangle(Fill(b, hole), Line(b), new Rect(x, y, w, h), r, r);
+        void Dot(PadButton b, double x, double y, double r) => dc.DrawEllipse(Fill(b, hole), Line(b), new Point(x, y), r, r);
 
-        Trigger(dc, outline, panel, lit, 64, input?.LeftTrigger ?? 0);
-        Trigger(dc, outline, panel, lit, 214, input?.RightTrigger ?? 0);
-        Pill(PadButton.L1, 62, 32, 46, 9, 4);
-        Pill(PadButton.R1, 212, 32, 46, 9, 4);
-        dc.DrawGeometry(panel, outline, Body);
+        for (int side = 0; side < 2; side++)
+        {
+            int value = side == 0 ? input?.LeftTrigger ?? 0 : input?.RightTrigger ?? 0;
+            dc.DrawGeometry(shell, line, PadShapes.Triggers[side]);
+            if (value == 0) continue;
+            double height = 34 * value / 255.0;
+            dc.PushClip(new RectangleGeometry(new Rect(0, 40 - height, PadShapes.Width, height)));
+            dc.DrawGeometry(colour, null, PadShapes.Triggers[side]);
+            dc.Pop();
+        }
+        dc.DrawGeometry(Fill(PadButton.L1, shell), Line(PadButton.L1), PadShapes.Bumpers[0]);
+        dc.DrawGeometry(Fill(PadButton.R1, shell), Line(PadButton.R1), PadShapes.Bumpers[1]);
+        dc.DrawGeometry(shell, line, PadShapes.Body);
 
-        var touchpad = new Rect(121, 56, 78, 38);
-        dc.DrawRoundedRectangle(panel, outline, touchpad, 5, 5);
-        dc.PushClip(new RectangleGeometry(touchpad, 5, 5));
-        if (Pressed(PadButton.TouchpadLeft) || Pressed(PadButton.Touchpad)) dc.DrawRectangle(lit, null, new Rect(121, 56, 39, 38));
-        if (Pressed(PadButton.TouchpadRight)) dc.DrawRectangle(lit, null, new Rect(160, 56, 39, 38));
+        dc.DrawGeometry(hole, line, PadShapes.Touchpad);
+        bool one = model == PadModel.DualShock4;
+        TouchpadSide(PadButton.TouchpadLeft, Pressed(PadButton.TouchpadLeft) || Pressed(PadButton.Touchpad), 132, one ? 136 : 68);
+        if (!one) TouchpadSide(PadButton.TouchpadRight, Pressed(PadButton.TouchpadRight), 200, 68);
+        if (!one) dc.DrawLine(new Pen(Ui.Brush("Line"), thin), new Point(200, 60), new Point(200, 122));
+        var glow = new Pen(colour, thin * 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        dc.DrawGeometry(null, glow, PadShapes.LightLeft);
+        dc.DrawGeometry(null, glow, PadShapes.LightRight);
+        if (number is >= 1 and <= 4 && model != PadModel.DualShock4)
+        {
+            string lights = number switch { 1 => "..x..", 2 => ".x.x.", 3 => "x.x.x", _ => "xx.xx" };
+            for (int i = 0; i < 5; i++)
+                if (lights[i] == 'x') dc.DrawEllipse(ink, null, new Point(184 + 8 * i, 131), 1.7, 1.7);
+        }
+
+        Pill(PadButton.Create, 118, 66, 8, 18, 4);
+        Pill(PadButton.Options, 274, 66, 8, 18, 4);
+        Pill(PadButton.DpadUp, 86, 81, 16, 19, 4);
+        Pill(PadButton.DpadDown, 86, 112, 16, 19, 4);
+        Pill(PadButton.DpadLeft, 67, 98, 19, 16, 4);
+        Pill(PadButton.DpadRight, 102, 98, 19, 16, 4);
+        Dot(PadButton.Triangle, 306, 84, 10.5);
+        Dot(PadButton.Cross, 306, 128, 10.5);
+        Dot(PadButton.Square, 284, 106, 10.5);
+        Dot(PadButton.Circle, 328, 106, 10.5);
+        Stick(PadShapes.LeftStick, input?.LeftX ?? 128, input?.LeftY ?? 128, PadButton.L3);
+        Stick(PadShapes.RightStick, input?.RightX ?? 128, input?.RightY ?? 128, PadButton.R3);
+        Dot(PadButton.PS, 200, 150, 9);
+        if (model != PadModel.DualShock4) Pill(PadButton.Mic, 190, 170, 20, 8, 4);
         dc.Pop();
-        dc.DrawRoundedRectangle(null, outline, touchpad, 5, 5);
-        if (model != PadModel.DualShock4) dc.DrawLine(outline, new Point(160, 56), new Point(160, 94));
-        Pill(PadButton.Create, 107, 58, 6, 13, 3);
-        Pill(PadButton.Options, 207, 58, 6, 13, 3);
-
-        Pill(PadButton.DpadUp, 72, 68, 12, 14, 3);
-        Pill(PadButton.DpadDown, 72, 94, 12, 14, 3);
-        Pill(PadButton.DpadLeft, 58, 82, 14, 12, 3);
-        Pill(PadButton.DpadRight, 84, 82, 14, 12, 3);
-        Dot(PadButton.Triangle, 242, 71, 7.5);
-        Dot(PadButton.Cross, 242, 105, 7.5);
-        Dot(PadButton.Square, 225, 88, 7.5);
-        Dot(PadButton.Circle, 259, 88, 7.5);
-
-        Stick(dc, outline, panel, lit, 116, input?.LeftX ?? 128, input?.LeftY ?? 128, Pressed(PadButton.L3));
-        Stick(dc, outline, panel, lit, 204, input?.RightX ?? 128, input?.RightY ?? 128, Pressed(PadButton.R3));
-        Dot(PadButton.PS, 160, 112, 6.5);
-        if (model != PadModel.DualShock4) Pill(PadButton.Mic, 153, 128, 14, 6, 3);
         dc.Pop();
+
+        void TouchpadSide(PadButton b, bool down, double x, double width)
+        {
+            if (!down && pointed != b && !changed.Contains(b)) return;
+            dc.PushClip(PadShapes.Touchpad);
+            var area = new Rect(x, 58, width, 66);
+            if (down) dc.DrawRectangle(colour, null, area);
+            else dc.DrawRoundedRectangle(null, Line(b), new Rect(x + (x < 200 ? 10 : 4), 63, width == 68 ? 54 : 116, 55), 5, 5);
+            dc.Pop();
+        }
+
+        void Stick(Point centre, byte x, byte y, PadButton press)
+        {
+            const double travel = 9;
+            bool moved = Math.Abs(x - 128) > 12 || Math.Abs(y - 128) > 12;
+            var cap = new Point(centre.X + (x - 128) / 128.0 * travel, centre.Y + (y - 128) / 128.0 * travel);
+            dc.DrawEllipse(hole, line, centre, PadShapes.StickRadius, PadShapes.StickRadius);
+            dc.DrawEllipse(Fill(press, shell), moved ? new Pen(colour, thin * 1.7) : Line(press), cap, PadShapes.CapRadius, PadShapes.CapRadius);
+        }
     }
 
     bool Pressed(PadButton b) => input is not null && (input.Buttons & (1u << (int)b)) != 0;
-
-    static void Trigger(DrawingContext dc, Pen outline, Brush panel, Brush lit, double x, byte value)
-    {
-        var area = new Rect(x, 6, 42, 21);
-        dc.DrawRoundedRectangle(panel, null, area, 6, 6);
-        if (value > 0)
-        {
-            double height = area.Height * value / 255;
-            dc.PushClip(new RectangleGeometry(new Rect(x, area.Bottom - height, area.Width, height)));
-            dc.DrawRoundedRectangle(lit, null, area, 6, 6);
-            dc.Pop();
-        }
-        dc.DrawRoundedRectangle(null, outline, area, 6, 6);
-    }
-
-    static void Stick(DrawingContext dc, Pen outline, Brush panel, Brush lit, double x, byte horizontal, byte vertical, bool pressed)
-    {
-        const double y = 126, travel = 6;
-        double dx = (horizontal - 128) / 128.0 * travel, dy = (vertical - 128) / 128.0 * travel;
-        bool moved = Math.Abs(horizontal - 128) > 12 || Math.Abs(vertical - 128) > 12;
-        dc.DrawEllipse(panel, outline, new Point(x, y), 18, 18);
-        dc.DrawEllipse(pressed ? lit : panel, moved ? new Pen(lit, 2.5) : outline, new Point(x + dx, y + dy), 10.5, 10.5);
-    }
 }
