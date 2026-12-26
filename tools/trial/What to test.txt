@@ -1,0 +1,25 @@
+WinSenseController trial
+========================
+
+This tries the new background service only. There is no window or tray icon yet.
+Your earlier service is switched off, not deleted, and option 2 brings it back.
+Keep a keyboard or the laptop's own keys at hand.
+
+1. Extract the zip, run WinSense-Trial.bat and choose 1.
+
+2. Check each of these, by Bluetooth and by USB where you can:
+
+   [ ] The controller works in Windows and in a game
+   [ ] Rumble works in a game and stops when it should (option 5 is a quick test)
+   [ ] Lock with Win+L: it works at the lock screen
+   [ ] Restart, don't sign in, press the PS button: it works
+   [ ] Shut down fully, start again: it works at the lock screen
+   [ ] Sleep and wake: it reconnects without help
+   [ ] Plug in and unplug the USB cable while using Bluetooth
+   [ ] Option 4, turn off: games see a normal DualSense
+   [ ] Option 4, turn off until restart: it is back on after a restart
+
+3. After an hour or so of use, choose 3 and copy everything it shows.
+
+If anything goes wrong, choose 3, copy what it shows, then choose 2 to go back.
+The log has no usernames, addresses or button presses.
