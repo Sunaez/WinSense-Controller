@@ -9,7 +9,7 @@ namespace WinSense.Core.Config;
 /// </summary>
 public static class SettingsValidator
 {
-    public const int MaxDeadZone = 50, MaxIdleMinutes = 24 * 60, MaxGames = 50, MaxGameLength = 100;
+    public const int MaxDeadZone = 50, MinFullPress = 10, MaxIdleMinutes = 24 * 60, MaxGames = 50, MaxGameLength = 100;
 
     static readonly Settings Default = new();
 
@@ -22,6 +22,7 @@ public static class SettingsValidator
             RightStickDeadZone = Range(s.RightStickDeadZone, 0, MaxDeadZone, Default.RightStickDeadZone, "right stick dead zone", problems),
             LeftTriggerDeadZone = Range(s.LeftTriggerDeadZone, 0, MaxDeadZone, Default.LeftTriggerDeadZone, "left trigger dead zone", problems),
             RightTriggerDeadZone = Range(s.RightTriggerDeadZone, 0, MaxDeadZone, Default.RightTriggerDeadZone, "right trigger dead zone", problems),
+            TriggerFullPress = Range(s.TriggerFullPress, MinFullPress, 100, Default.TriggerFullPress, "full trigger press", problems),
             RumbleStrength = Range(s.RumbleStrength, 0, 100, Default.RumbleStrength, "rumble strength", problems),
             BluetoothIdleMinutes = Range(s.BluetoothIdleMinutes, 0, MaxIdleMinutes, Default.BluetoothIdleMinutes, "Bluetooth idle time", problems),
             LightBar = CleanLightBar(s.LightBar, problems),

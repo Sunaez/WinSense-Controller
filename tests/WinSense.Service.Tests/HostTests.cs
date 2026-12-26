@@ -137,4 +137,23 @@ public sealed class HostTests : IDisposable
         Assert.NotEqual(ServiceState.Off, (await Status()).State);
         Assert.Contains(RollingLog.ReadAll(folder.Path), e => e.Level == LogLevel.Warning && e.Message.Contains("default settings"));
     }
+
+    [Fact]
+    public async Task It_works_before_sign_in_unless_told_to_wait()
+    {
+        bool signedIn = false;
+        host.Stop();
+        host = new ServiceHost(folder.Path, [], pipe, new RestartFlag(key), () => signedIn);
+        host.Start();
+        Assert.NotEqual(ServiceState.Off, (await Status()).State); // the default
+
+        using (var client = new TestClient(pipe))
+            await client.AskAsync(RequestType.SetSettings, r => r with { Settings = new Settings { WorkBeforeSignIn = false } });
+        Assert.Equal(ServiceState.Off, (await Status()).State);
+        signedIn = true;
+        host.OnSessionChange(SessionChangeReason.SessionLogon, 1);
+        Assert.NotEqual(ServiceState.Off, (await Status()).State);
+        host.OnSessionChange(SessionChangeReason.SessionLock, 1);
+        Assert.NotEqual(ServiceState.Off, (await Status()).State); // locking isn't signing out
+    }
 }

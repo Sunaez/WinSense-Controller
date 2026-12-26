@@ -66,7 +66,7 @@ sealed class StatusPage : UserControl, IPage
             button.Style = (Style)Application.Current.Resources[text.Fix == Fix.TurnOff ? typeof(Button) : "Primary"];
         }
         startup.Text = model.Status is null ? "" : model.Status.StartsWithWindows
-            ? "Starts with Windows, before you sign in."
+            ? model.Settings is { WorkBeforeSignIn: false } ? "Starts with Windows, but waits until you sign in." : "Works as soon as the PC turns on, even before you sign in."
             : "Doesn't start with Windows. Run WinSenseController-Setup.exe again to repair this.";
         ShowControllers(model.Status?.Controllers ?? []);
     }

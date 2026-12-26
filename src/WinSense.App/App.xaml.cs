@@ -1,16 +1,128 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using WinSense.Core.Ipc;
 
 namespace WinSense.App;
 
+/// <summary>The tray icon, and the window when it's asked for. "--tray" starts without the window, for signing in.</summary>
 public partial class App : Application
 {
+    const string Key = @"Local\WinSenseController.App";
+
+    Mutex? only;
+    EventWaitHandle? openRequest;
+    AppModel model = null!;
+    TrayIcon tray = null!;
+    MainWindow? window;
+    readonly Notices notices = new();
+    bool atSignIn;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        atSignIn = e.Args is ["--tray"];
+        only = new Mutex(true, Key, out bool first);
+        openRequest = new EventWaitHandle(false, EventResetMode.AutoReset, Key + ".Open");
+        if (!first)
+        {
+            AllowSetForegroundWindow(-1);
+            if (!atSignIn) openRequest.Set();
+            Shutdown();
+            return;
+        }
+        ThreadPool.RegisterWaitForSingleObject(openRequest, (_, _) => Dispatcher.BeginInvoke(() => Open()), null, Timeout.Infinite, executeOnlyOnce: false);
+
         KeepWheelForScrolling();
-        new MainWindow(new AppModel(new PipeClient())).Show();
+        model = new AppModel(new PipeClient());
+        tray = new TrayIcon { Menu = DescribeMenu };
+        tray.Opened += () => Open();
+        tray.Chosen += Do;
+        model.StatusChanged += Update;
+        model.KeepWatching();
+        if (!atSignIn) Open();
+    }
+
+    void Open(int page = 0)
+    {
+        atSignIn = false;
+        window ??= new MainWindow(model) { HideOnClose = true };
+        if (page != 0 || !window.IsVisible) window.Show(page);
+        window.Show();
+        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        window.Activate();
+    }
+
+    void Update()
+    {
+        if (atSignIn && model.Settings is { } settings)
+        {
+            atSignIn = false;
+            if (!settings.OpenTrayAtSignIn)
+            {
+                Quit();
+                return;
+            }
+        }
+        StatusText text = StatusText.For(model.Status);
+        tray.Show(text.Mark, Hover(model.Status, text));
+        if (model.Settings is not { } s && (s = model.LastSettings!) is null) return;
+        IEnumerable<string> running = s.WarnGames.Length == 0 ? [] : RunningPrograms();
+        foreach (Notice notice in notices.Next(model.Status, s, running)) tray.Notify(notice);
+    }
+
+    static List<string> RunningPrograms() => [.. Process.GetProcesses().Select(p => { using (p) return p.ProcessName + ".exe"; })];
+
+    internal static string Hover(StatusReport? status, StatusText text) =>
+        status?.Controllers is { Length: > 0 } pads
+            ? "Working. " + (pads.Length == 1 ? $"Battery: {StatusText.Battery(pads[0])}" : string.Join(", ", pads.Select(c => $"{c.Id}: {StatusText.Battery(c)}")))
+            : text.Sentence;
+
+    (string, bool, string?) DescribeMenu()
+    {
+        StatusText text = StatusText.For(model.Status);
+        bool on = model.Status is { State: not ServiceState.Off };
+        // "Turn off" must always be there while it's on, whatever else is wrong.
+        return (Hover(model.Status, text), on, on ? "Turn off" : text.Button);
+    }
+
+    async void Do(TrayCommand command)
+    {
+        switch (command)
+        {
+            case TrayCommand.Turn when model.Status is null:
+                Tell(await Elevated.RunAsync(Fix.StartService));
+                await model.RefreshAsync();
+                break;
+            case TrayCommand.Turn:
+                await Power(model.Status.State == ServiceState.Off ? PowerMode.On : PowerMode.Off);
+                break;
+            case TrayCommand.OffUntilRestart: await Power(PowerMode.OffUntilRestart); break;
+            case TrayCommand.Open: Open(); break;
+            case TrayCommand.Logs: Open(3); break;
+            case TrayCommand.Quit: Quit(); break;
+        }
+
+        async Task Power(PowerMode mode) => Tell(await model.DoAsync(new Request { Type = RequestType.SetPower, Power = mode }));
+        void Tell(string? problem)
+        {
+            if (problem is not null) tray.Notify(new("That didn't work", problem));
+        }
+    }
+
+    void Quit()
+    {
+        window?.Leave();
+        Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        tray?.Dispose();
+        base.OnExit(e);
     }
 
     /// <summary>Without this, scrolling past a list that has the focus would silently change a setting.</summary>
@@ -21,4 +133,7 @@ public partial class App : Application
             e.Handled = true;
             (box.Parent as UIElement)?.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent });
         }));
+
+    [DllImport("user32.dll")]
+    static extern bool AllowSetForegroundWindow(int process);
 }

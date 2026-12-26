@@ -59,8 +59,9 @@ static class Stage
         var ready = new TaskCompletionSource<Dispatcher>();
         var thread = new Thread(() =>
         {
-            var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            app.InitializeComponent();
+            // Not our own App class, because that starts the tray icon and talks to the real service.
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.Resources = new ResourceDictionary { Source = new Uri("pack://application:,,,/WinSense.App;component/Theme.xaml") };
             App.KeepWheelForScrolling();
             ready.SetResult(Dispatcher.CurrentDispatcher);
             Dispatcher.Run();

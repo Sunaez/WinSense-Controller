@@ -29,11 +29,13 @@ public static class DeadZone
         y = ToShort(dy * scale);
     }
 
-    public static byte Trigger(byte raw, int percent)
+    /// <param name="fullPress">The percent of travel that already counts as fully pressed. Always kept above the dead zone.</param>
+    public static byte Trigger(byte raw, int percent, int fullPress = 100)
     {
-        if (percent <= 0) return raw;
-        double zone = percent * 2.55;
-        return raw <= zone ? (byte)0 : (byte)Math.Round((raw - zone) / (255 - zone) * 255);
+        if (percent <= 0 && fullPress >= 100) return raw;
+        double zone = Math.Max(percent, 0) * 2.55, full = Math.Clamp(fullPress, Math.Max(percent, 0) + 5, 100) * 2.55;
+        if (raw <= zone) return 0;
+        return raw >= full ? (byte)255 : (byte)Math.Round((raw - zone) / (full - zone) * 255);
     }
 
     // The same scale as the 0% formula: -1 is -32768 and 1 is 32767.

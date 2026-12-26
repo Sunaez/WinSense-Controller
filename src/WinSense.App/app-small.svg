@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- 16 to 32 px: thicker outline on whole pixels, no D-pad, larger accent. -->
+  <rect width="16" height="16" rx="3" fill="#1A1C1F"/>
+  <path d="M5,4.5 H11 C13,4.5 14,8.5 14,10.5 C14,12.6 12.3,12.7 11.4,11.2 L10.6,9.9 H5.4 L4.6,11.2 C3.7,12.7 2,12.6 2,10.5 C2,8.5 3,4.5 5,4.5 Z" fill="none" stroke="#ECEDEE" stroke-width="1.25" stroke-linejoin="round"/>
+  <circle cx="10.5" cy="7.3" r="1.25" fill="#6EA8FE"/>
+</svg>

@@ -8,11 +8,12 @@ namespace WinSense.App;
 sealed class AppModel
 {
     const int SaveDelayMs = 400;
+    static readonly TimeSpan Seen = TimeSpan.FromSeconds(1), Hidden = TimeSpan.FromSeconds(5);
 
     readonly IServiceClient client;
-    readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly DispatcherTimer poll = new() { Interval = Seen };
     readonly DispatcherTimer save = new() { Interval = TimeSpan.FromMilliseconds(SaveDelayMs) };
-    bool refreshing;
+    bool refreshing, keepWatching;
     int watching;
 
     public AppModel(IServiceClient client)
@@ -28,7 +29,9 @@ sealed class AppModel
     /// <summary>Null when the service isn't running.</summary>
     public StatusReport? Status { get; private set; }
     /// <summary>Null until the service has sent them.</summary>
-    public Settings? Settings { get; private set; }
+    public Settings? Settings { get; private set { field = value; LastSettings = value ?? LastSettings; } }
+    /// <summary>The latest known settings, for the tray while the service is away.</summary>
+    public Settings? LastSettings { get; private set; }
 
     public event Action? StatusChanged;
     /// <summary>The settings came from the service, so the pages should show them again.</summary>
@@ -39,10 +42,19 @@ sealed class AppModel
     public event Action<string?>? SettingsSaved;
     public event Action<LiveInput>? Input;
 
-    /// <summary>Only asks while the window can be seen, so a closed window costs nothing.</summary>
+    /// <summary>For the tray icon: keep asking now and then while the window can't be seen.</summary>
+    public void KeepWatching()
+    {
+        keepWatching = true;
+        SetVisible(false);
+        _ = RefreshAsync();
+    }
+
+    /// <summary>Asks every second while the window can be seen, and otherwise rarely or not at all.</summary>
     public void SetVisible(bool visible)
     {
-        poll.IsEnabled = visible;
+        poll.Interval = visible ? Seen : Hidden;
+        poll.IsEnabled = visible || keepWatching;
         if (visible) _ = RefreshAsync();
         else if (save.IsEnabled) _ = SaveNowAsync();
     }

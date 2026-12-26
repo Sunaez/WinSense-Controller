@@ -28,6 +28,8 @@ ArchitecturesInstallIn64BitMode=x64os
 UninstallFilesDir={app}\uninstall
 UninstallDisplayName=WinSenseController
 CloseApplications=no
+SetupIconFile=..\src\WinSense.App\app.ico
+UninstallDisplayIcon={app}\bin\WinSense.App.exe
 SetupLogging=yes
 SetupMutex=WinSenseControllerSetup
 Compression=lzma2/max
@@ -36,15 +38,20 @@ WizardStyle=modern
 OutputBaseFilename=WinSenseController-Setup
 
 [Files]
-Source: "{#DriverFile}"; DestName: "ViGEmBus.exe"; Flags: dontcopy noencryption
+; Kept on the PC too, for the Repair button. First in the list so that it can be unpacked quickly during setup.
+Source: "{#DriverFile}"; DestDir: "{app}\driver"; DestName: "ViGEmBus.exe"; Flags: ignoreversion
 Source: "{#ServiceDir}\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs
 Source: "licences\*"; DestDir: "{app}\licences"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\WinSenseController"; Filename: "{app}\bin\WinSense.Service.exe"; Parameters: "--control"; Comment: "Status, and turning it on or off"
+Name: "{autoprograms}\WinSenseController"; Filename: "{app}\bin\WinSense.App.exe"; Comment: "Status, settings and logs"
+
+[Registry]
+; Starts the tray icon for everyone who signs in. The app leaves again if that is switched off in its settings.
+Root: HKLM64; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WinSenseController"; ValueData: """{app}\bin\WinSense.App.exe"" --tray"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\bin\WinSense.Service.exe"; Parameters: "--control"; Description: "Show the status"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: Succeeded
+Filename: "{app}\bin\WinSense.App.exe"; Description: "Open WinSenseController"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: Succeeded
 
 [Code]
 type
@@ -59,6 +66,8 @@ const
   StartDisabled = 4;
   NoChange = $FFFFFFFF;
   AllAccess = $F01FF;
+  { An early group that Windows starts before services without one. If a PC doesn't have it, nothing is lost. }
+  EarlyGroup = 'ProfSvc_Group';
 
 function OpenSCManager(Machine, Database, Access: Cardinal): Cardinal; external 'OpenSCManagerW@advapi32.dll stdcall';
 function OpenServiceApi(Manager: Cardinal; Name: String; Access: Cardinal): Cardinal; external 'OpenServiceW@advapi32.dll stdcall';
@@ -67,10 +76,10 @@ function QueryServiceStatus(Handle: Cardinal; var Status: TServiceStatus): Boole
 function ControlService(Handle, Control: Cardinal; var Status: TServiceStatus): Boolean; external 'ControlService@advapi32.dll stdcall';
 function StartServiceApi(Handle, Count, Args: Cardinal): Boolean; external 'StartServiceW@advapi32.dll stdcall';
 function DeleteServiceApi(Handle: Cardinal): Boolean; external 'DeleteService@advapi32.dll stdcall';
-function CreateServiceApi(Manager: Cardinal; Name, Display: String; Access, Kind, Start, ErrorControl: Cardinal; Path: String;
-  Group, Tag, Dependencies, Account, Password: Cardinal): Cardinal; external 'CreateServiceW@advapi32.dll stdcall';
-function ChangeServiceConfig(Handle, Kind, Start, ErrorControl: Cardinal; Path: String;
-  Group, Tag, Dependencies, Account, Password, Display: Cardinal): Boolean; external 'ChangeServiceConfigW@advapi32.dll stdcall';
+function CreateServiceApi(Manager: Cardinal; Name, Display: String; Access, Kind, Start, ErrorControl: Cardinal; Path, Group: String;
+  Tag, Dependencies, Account, Password: Cardinal): Cardinal; external 'CreateServiceW@advapi32.dll stdcall';
+function ChangeServiceConfig(Handle, Kind, Start, ErrorControl: Cardinal; Path, Group: String;
+  Tag, Dependencies, Account, Password, Display: Cardinal): Boolean; external 'ChangeServiceConfigW@advapi32.dll stdcall';
 
 var
   Prepared, Committed, MovedAside, HadService, ServiceWasRunning, HadPrototype, PrototypeWasRunning, DriverRestart: Boolean;
@@ -159,14 +168,14 @@ begin
   CloseOne(Handle, Manager);
 end;
 
-function Configure(Name: String; Start: Cardinal; Path: String): Boolean;
+function Configure(Name: String; Start: Cardinal; Path, Group: String): Boolean;
 var
   Manager, Handle: Cardinal;
 begin
   Result := False;
   Handle := OpenOne(Name, Manager);
   if Handle = 0 then exit;
-  Result := ChangeServiceConfig(Handle, NoChange, Start, NoChange, Path, 0, 0, 0, 0, 0, 0);
+  Result := ChangeServiceConfig(Handle, NoChange, Start, NoChange, Path, Group, 0, 0, 0, 0, 0);
   CloseOne(Handle, Manager);
 end;
 
@@ -189,8 +198,15 @@ procedure KillOurs;
 var
   Code: Integer;
 begin
-  { The status box, or a service that didn't end. Both are our own program. }
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM WinSense.Service.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  { The app, or a service that didn't end. Both are our own programs. The controller doesn't need the app. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM WinSense.Service.exe /IM WinSense.App.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+procedure KillApp;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM WinSense.App.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 { --- HidHide: only our own entries in its list of allowed programs are touched --- }
@@ -397,12 +413,12 @@ begin
   end;
   if HadService then
   begin
-    Configure('{#Service}', OldStart, OldPath);
+    Configure('{#Service}', OldStart, OldPath, EarlyGroup);
     if ServiceWasRunning then StartOne('{#Service}');
   end;
   if HadPrototype then
   begin
-    Configure('{#Prototype}', PrototypeStart, ImagePath('{#Prototype}'));
+    Configure('{#Prototype}', PrototypeStart, ImagePath('{#Prototype}'), '');
     if PrototypeWasRunning then StartOne('{#Prototype}');
   end;
 end;
@@ -434,10 +450,11 @@ begin
   PrototypeStart := StartType('{#Prototype}');
   Prepared := True;
 
+  KillApp;
   if not StopOne('{#Service}') then Result := 'The installed WinSenseController service would not stop. Restart the PC and try again.'
   else if not MoveAside then Result := 'The installed version is in use. Restart the PC and try again.'
   else if not StopOne('{#Prototype}') then Result := 'The earlier DualSense service would not stop. Restart the PC and try again.'
-  else if HadPrototype then Configure('{#Prototype}', StartDisabled, ImagePath('{#Prototype}'));
+  else if HadPrototype then Configure('{#Prototype}', StartDisabled, ImagePath('{#Prototype}'), '');
   if Result <> '' then Restore;
 end;
 
@@ -454,11 +471,11 @@ begin
   Path := ExpandConstant('{app}\bin\WinSense.Service.exe');
   if HadService then
   begin
-    if not Configure('{#Service}', StartAutomatic, '"' + Path + '"') then Failure := 'The service could not be updated.';
+    if not Configure('{#Service}', StartAutomatic, '"' + Path + '"', EarlyGroup) then Failure := 'The service could not be updated.';
   end else
   begin
     Manager := OpenSCManager(0, 0, $F003F);
-    Handle := CreateServiceApi(Manager, '{#Service}', 'WinSenseController', AllAccess, $10, StartAutomatic, 1, '"' + Path + '"', 0, 0, 0, 0, 0);
+    Handle := CreateServiceApi(Manager, '{#Service}', 'WinSenseController', AllAccess, $10, StartAutomatic, 1, '"' + Path + '"', EarlyGroup, 0, 0, 0, 0);
     if Handle = 0 then Failure := SysErrorMessage(DLLGetLastError) else CloseServiceHandle(Handle);
     CloseServiceHandle(Manager);
   end;
@@ -502,6 +519,14 @@ begin
   end;
 end;
 
+{ Version 0.2.0 had no app, so after going back to it the shortcut must open its status box instead. }
+procedure PointToOldApp;
+begin
+  if FileExists(ExpandConstant('{app}\bin\WinSense.App.exe')) then exit;
+  RegDeleteValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'WinSenseController');
+  CreateShellLink(ExpandConstant('{autoprograms}\WinSenseController.lnk'), '', ExpandConstant('{app}\bin\WinSense.Service.exe'), '--control', '', '', 0, SW_SHOWNORMAL);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Reason, After: String;
@@ -525,6 +550,7 @@ begin
   if MovedAside then
   begin
     Allow(ExpandConstant('{app}\bin\WinSense.Service.exe'));
+    PointToOldApp;
     if OldVersion <> '' then
     begin
       RegWriteStringValue(HKLM64, UninstallKey, 'DisplayVersion', OldVersion);

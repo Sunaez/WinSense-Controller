@@ -6,6 +6,9 @@
     <SelfContained>true</SelfContained>
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
     <AssemblyTitle>WinSenseController</AssemblyTitle>
     <!-- WPF needs to be able to create cultures by name, even without their data. -->
     <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
@@ -13,6 +16,7 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="app.ico" />
     <ProjectReference Include="../WinSense.Core/WinSense.Core.csproj" />
     <InternalsVisibleTo Include="WinSense.App.Tests" />
   </ItemGroup>

@@ -20,7 +20,15 @@ public sealed record Settings
     public int RightStickDeadZone { get; set; }
     public int LeftTriggerDeadZone { get; set; }
     public int RightTriggerDeadZone { get; set; }
+    /// <summary>How far a trigger must be pulled, in percent, to count as fully pressed. 100 is normal, less is a hair trigger.</summary>
+    public int TriggerFullPress { get; set; } = 100;
+    public bool InvertLeftStick { get; set; }
+    public bool InvertRightStick { get; set; }
+    public bool SwapSticks { get; set; }
     public int RumbleStrength { get; set; } = 100;
+
+    /// <summary>Work from the moment the PC turns on. When false, wait until somebody has signed in.</summary>
+    public bool WorkBeforeSignIn { get; set; } = true;
 
     /// <summary>What each DualSense button does, including the touchpad click and the mic button.</summary>
     public Dictionary<DualSenseButton, XboxButton> Buttons { get; set; } = StandardButtons();

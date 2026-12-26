@@ -25,7 +25,7 @@ sealed class ControllerManager
     // Requests, guarded by gate.
     Settings settings;
     PadOptions options = PadOptions.Default;
-    bool offUntilRestart, locked = true, reconnect;
+    bool offUntilRestart, locked = true, reconnect, held;
     List<TaskCompletionSource> waiting = [];
 
     // Changed only by the manager thread, and only while holding the gate, so others may read them under it.
@@ -54,7 +54,7 @@ sealed class ControllerManager
 
     public void Start()
     {
-        thread = new Thread(Watch) { IsBackground = true, Name = "Controller manager" };
+        thread = new Thread(Watch) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "Controller manager" };
         thread.Start();
     }
 
@@ -88,6 +88,22 @@ sealed class ControllerManager
             UpdateOptions();
         }
         wake.Set();
+    }
+
+    /// <summary>True while the user wants it to wait until somebody signs in.</summary>
+    public bool Held
+    {
+        get { lock (gate) return held; }
+        set
+        {
+            lock (gate)
+            {
+                if (held == value) return;
+                held = value;
+                if (!value) eagerUntil = Environment.TickCount64 + eagerMs;
+            }
+            wake.Set();
+        }
     }
 
     /// <summary>True before sign-in and while the PC is locked.</summary>
@@ -148,7 +164,7 @@ sealed class ControllerManager
         }
     }
 
-    bool IsOn => settings.Enabled && !offUntilRestart;
+    bool IsOn => settings.Enabled && !offUntilRestart && !held;
 
     ControllerSession? Find(int id)
     {

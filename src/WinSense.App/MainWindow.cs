@@ -22,9 +22,13 @@ sealed partial class MainWindow : Window
     readonly ContentControl content = new() { IsTabStop = false };
     int current = -1;
 
+    /// <summary>With a tray icon, closing the window only puts it away.</summary>
+    public bool HideOnClose { get; init; }
+
     public MainWindow(AppModel model, string? logFolder = null)
     {
         Title = "WinSenseController";
+        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/WinSense.App;component/app.ico"));
         (Width, Height, MinWidth, MinHeight) = (760, 520, 700, 440);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Brush("Back");
@@ -49,6 +53,12 @@ sealed partial class MainWindow : Window
         IsVisibleChanged += (_, _) => Watch();
         StateChanged += (_, _) => Watch();
         SourceInitialized += (_, _) => DarkTitleBar();
+        Closing += (_, e) =>
+        {
+            if (!HideOnClose || Application.Current.Dispatcher.HasShutdownStarted || leaving) return;
+            e.Cancel = true;
+            Hide();
+        };
         Closed += (_, _) => model.SetVisible(false);
 
         void Watch()
@@ -57,6 +67,15 @@ sealed partial class MainWindow : Window
             model.SetVisible(seen);
             ((IPage)pages[current]).SetShown(seen);
         }
+    }
+
+    bool leaving;
+
+    /// <summary>Really closes it, whatever <see cref="HideOnClose"/> says.</summary>
+    public void Leave()
+    {
+        leaving = true;
+        Close();
     }
 
     RadioButton Link(string name, int index)

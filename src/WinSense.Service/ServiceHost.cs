@@ -33,12 +33,14 @@ sealed class ServiceHost : IPipeHandler
 
     Native.NotifyCallback? deviceChanged; // kept in a field so it is never garbage collected
     readonly List<nint> notifications = [];
+    readonly Func<bool> anyoneSignedIn;
     int lockRechecks;
 
     /// <param name="dataFolder">An existing folder for settings and logs. The real service uses <see cref="DataFolder"/>.</param>
     /// <param name="notes">Anything about the start so far that the log should mention.</param>
-    public ServiceHost(string dataFolder, IEnumerable<string> notes, string pipeName = Protocol.PipeName, RestartFlag? flag = null)
+    public ServiceHost(string dataFolder, IEnumerable<string> notes, string pipeName = Protocol.PipeName, RestartFlag? flag = null, Func<bool>? anyoneSignedIn = null)
     {
+        this.anyoneSignedIn = anyoneSignedIn ?? WindowsSessions.AnyoneSignedIn;
         startupProblems = [.. notes];
         log = new RollingLog(dataFolder);
         store = new SettingsStore(dataFolder);
@@ -60,20 +62,38 @@ sealed class ServiceHost : IPipeHandler
 
     public void Start()
     {
+        // Controllers first, and everything that can wait after that. Until we know better the PC counts as locked,
+        // which is the safe standard layout.
+        UpdateHold();
+        WatchDevices();
+        manager.Start();
+        long ready = Environment.TickCount64;
+
         log.Info($"Service {Version} started. " + (settings.Enabled, offUntilRestart) switch
         {
             (false, _) => "It is turned off.",
             (_, true) => "It is turned off until the PC restarts.",
+            _ when manager.Held => "It waits until someone signs in, as set.",
             _ => "Waiting for a DualSense.",
         });
         startupProblems.ForEach(log.Warning);
-
-        // Controllers first. Until we know better the PC counts as locked, which is the safe standard layout.
-        WatchDevices();
-        manager.Start();
+        LogSpeed(ready);
         manager.Locked = WindowsSessions.IsLocked();
         pipe.Start();
     }
+
+    // Shows whether starting early at boot really works on this PC.
+    void LogSpeed(long ready)
+    {
+        const long justTurnedOn = 10 * 60_000;
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        double own = (DateTime.Now - self.StartTime).TotalSeconds - (Environment.TickCount64 - ready) / 1000.0;
+        log.Info(FormattableString.Invariant($"Looking for controllers {own:0.00} seconds after Windows started the service")
+            + (ready < justTurnedOn ? FormattableString.Invariant($", and {ready / 1000.0:0.0} seconds after Windows itself started.") : "."));
+    }
+
+    // Without the setting to work before sign-in, wait for somebody. Asked only then, so the normal start isn't slowed down.
+    void UpdateHold() => manager.Held = !settings.WorkBeforeSignIn && !anyoneSignedIn();
 
     public void Stop()
     {
@@ -120,6 +140,7 @@ sealed class ServiceHost : IPipeHandler
         }
         log.Info("The PC woke up, reconnecting controllers.");
         manager.Locked = WindowsSessions.IsLocked();
+        UpdateHold();
         manager.Reconnect();
         StartLockRechecks();
     }
@@ -130,6 +151,7 @@ sealed class ServiceHost : IPipeHandler
         if (onScreen && reason == SessionChangeReason.SessionLock) manager.Locked = true;
         else if (onScreen && reason == SessionChangeReason.SessionUnlock) manager.Locked = false;
         else manager.Locked = WindowsSessions.IsLocked();
+        UpdateHold();
         StartLockRechecks();
     }
 
@@ -143,6 +165,7 @@ sealed class ServiceHost : IPipeHandler
     void RecheckLock()
     {
         manager.Locked = WindowsSessions.IsLocked();
+        UpdateHold();
         int next = Interlocked.Increment(ref lockRechecks);
         try { if (next < LockRechecksMs.Length) lockTimer.Change(LockRechecksMs[next], Timeout.Infinite); }
         catch (ObjectDisposedException) { }
@@ -222,6 +245,7 @@ sealed class ServiceHost : IPipeHandler
             bool oldOff = offUntilRestart;
             (settings, offUntilRestart) = change(old);
             manager.Apply(settings, offUntilRestart);
+            UpdateHold();
 
             bool wasOn = old.Enabled && !oldOff, isOn = settings.Enabled && !offUntilRestart;
             if (isOn != wasOn || old.Enabled != settings.Enabled)

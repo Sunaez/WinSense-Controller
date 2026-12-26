@@ -148,4 +148,28 @@ public class MappingTests
         }
         Assert.NotEqual(0, sum);
     }
+
+    [Fact]
+    public void Sticks_can_be_inverted_and_swapped_without_losing_range()
+    {
+        var up = new DualSenseState { LeftX = 200, LeftY = 0, RightX = 128, RightY = 255 };
+        XboxState normal = InputProfile.Standard.Map(up);
+        XboxState inverted = new InputProfile(new Settings { InvertLeftStick = true }).Map(up);
+        Assert.Equal((32767, -32768), ((int)normal.LeftY, (int)inverted.LeftY));
+        Assert.Equal((normal.LeftX, normal.RightY), (inverted.LeftX, inverted.RightY));
+        Assert.Equal(32767, new InputProfile(new Settings { InvertRightStick = true }).Map(up).RightY);
+        XboxState swapped = new InputProfile(new Settings { SwapSticks = true }).Map(up);
+        Assert.Equal((normal.RightX, normal.RightY, normal.LeftX, normal.LeftY), (swapped.LeftX, swapped.LeftY, swapped.RightX, swapped.RightY));
+    }
+
+    [Theory]
+    [InlineData(0, 10), InlineData(0, 50), InlineData(20, 50), InlineData(50, 10), InlineData(50, 100)]
+    public void A_hair_trigger_is_full_early_and_never_goes_backwards(int zone, int full)
+    {
+        int reached = (int)Math.Ceiling(Math.Max(full, zone + 5) * 2.55);
+        Assert.Equal(255, DeadZone.Trigger((byte)Math.Min(reached, 255), zone, full));
+        Assert.Equal(0, DeadZone.Trigger((byte)(zone * 2.55), zone, full));
+        for (int raw = 1; raw < 256; raw++)
+            Assert.True(DeadZone.Trigger((byte)raw, zone, full) >= DeadZone.Trigger((byte)(raw - 1), zone, full));
+    }
 }

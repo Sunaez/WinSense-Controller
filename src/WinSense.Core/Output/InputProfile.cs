@@ -14,7 +14,8 @@ public sealed class InputProfile
     public static readonly InputProfile Standard = new(new Settings());
 
     readonly ushort[] targets = new ushort[DualSenseState.ButtonCount];
-    readonly int leftStick, rightStick, leftTrigger, rightTrigger;
+    readonly int leftStick, rightStick, leftTrigger, rightTrigger, fullPress;
+    readonly bool invertLeft, invertRight, swap;
 
     public InputProfile(Settings settings)
     {
@@ -24,6 +25,10 @@ public sealed class InputProfile
         rightStick = settings.RightStickDeadZone;
         leftTrigger = settings.LeftTriggerDeadZone;
         rightTrigger = settings.RightTriggerDeadZone;
+        fullPress = settings.TriggerFullPress;
+        invertLeft = settings.InvertLeftStick;
+        invertRight = settings.InvertRightStick;
+        swap = settings.SwapSticks;
     }
 
     public XboxState Map(in DualSenseState s)
@@ -36,8 +41,11 @@ public sealed class InputProfile
         }
         DeadZone.Stick(s.LeftX, s.LeftY, leftStick, out x.LeftX, out x.LeftY);
         DeadZone.Stick(s.RightX, s.RightY, rightStick, out x.RightX, out x.RightY);
-        x.LeftTrigger = DeadZone.Trigger(s.LeftTrigger, leftTrigger);
-        x.RightTrigger = DeadZone.Trigger(s.RightTrigger, rightTrigger);
+        if (invertLeft) x.LeftY = (short)~x.LeftY; // swaps the two ends exactly, with no overflow at -32768
+        if (invertRight) x.RightY = (short)~x.RightY;
+        if (swap) (x.LeftX, x.LeftY, x.RightX, x.RightY) = (x.RightX, x.RightY, x.LeftX, x.LeftY);
+        x.LeftTrigger = DeadZone.Trigger(s.LeftTrigger, leftTrigger, fullPress);
+        x.RightTrigger = DeadZone.Trigger(s.RightTrigger, rightTrigger, fullPress);
         return x;
     }
 }

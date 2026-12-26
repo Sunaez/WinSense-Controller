@@ -30,11 +30,22 @@ sealed class SettingsPage : UserControl, IPage
     {
         this.model = model;
 
-        Section("Sticks and triggers", first: true);
+        Section("When the PC turns on", first: true);
+        Check("Work immediately, even at the lock screen", s => s.WorkBeforeSignIn, (s, v) => s with { WorkBeforeSignIn = v });
+        Note("Turn this off to wait until someone signs in. You'd then need a keyboard to enter your PIN after a restart.");
+        Check("Always use the standard button layout at the lock screen", s => s.StandardLayoutWhenLocked, (s, v) => s with { StandardLayoutWhenLocked = v });
+        Note("Stops a changed button from locking you out. It also ignores the stick and trigger settings there.");
+
+        Section("Sticks and triggers");
         Percent("Left stick dead zone", s => s.LeftStickDeadZone, (s, v) => s with { LeftStickDeadZone = v }, SettingsValidator.MaxDeadZone);
         Percent("Right stick dead zone", s => s.RightStickDeadZone, (s, v) => s with { RightStickDeadZone = v }, SettingsValidator.MaxDeadZone);
         Percent("Left trigger dead zone", s => s.LeftTriggerDeadZone, (s, v) => s with { LeftTriggerDeadZone = v }, SettingsValidator.MaxDeadZone);
         Percent("Right trigger dead zone", s => s.RightTriggerDeadZone, (s, v) => s with { RightTriggerDeadZone = v }, SettingsValidator.MaxDeadZone);
+
+        Percent("Triggers count as fully pressed at", s => s.TriggerFullPress, (s, v) => s with { TriggerFullPress = v }, 100, SettingsValidator.MinFullPress);
+        Check("Invert left stick up and down", s => s.InvertLeftStick, (s, v) => s with { InvertLeftStick = v });
+        Check("Invert right stick up and down", s => s.InvertRightStick, (s, v) => s with { InvertRightStick = v });
+        Check("Swap the left and right sticks", s => s.SwapSticks, (s, v) => s with { SwapSticks = v });
 
         Section("Controller");
         Percent("Rumble strength", s => s.RumbleStrength, (s, v) => s with { RumbleStrength = v }, 100);
@@ -43,10 +54,6 @@ sealed class SettingsPage : UserControl, IPage
         LightBarRows();
         List("Turn off a Bluetooth controller when idle", s => s.BluetoothIdleMinutes, (s, v) => s with { BluetoothIdleMinutes = v },
             s => [.. IdleTimes.Append(s.BluetoothIdleMinutes).Distinct().Order().Select(m => new Choice<int>(m == 0 ? "Never" : m == 60 ? "After 1 hour" : $"After {m} minutes", m))]);
-
-        Section("Lock screen");
-        Check("Always use the standard button layout at the lock screen", s => s.StandardLayoutWhenLocked, (s, v) => s with { StandardLayoutWhenLocked = v });
-        Note("Stops a changed button from locking you out. It also ignores dead zones there.");
 
         Section("Tray icon and notifications");
         Check("Open the tray icon when I sign in", s => s.OpenTrayAtSignIn, (s, v) => s with { OpenTrayAtSignIn = v });
@@ -122,9 +129,9 @@ sealed class SettingsPage : UserControl, IPage
         return row;
     }
 
-    FrameworkElement Percent(string label, Func<Settings, int> get, Func<Settings, int, Settings> set, int max)
+    FrameworkElement Percent(string label, Func<Settings, int> get, Func<Settings, int, Settings> set, int max, int min = 0)
     {
-        var slider = new Slider { Maximum = max, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center }.Named(label);
+        var slider = new Slider { Minimum = min, Maximum = max, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center }.Named(label);
         TextBlock value = Ui.Text("0%");
         (value.Width, value.TextAlignment, value.VerticalAlignment) = (52, TextAlignment.Right, VerticalAlignment.Center);
         slider.ValueChanged += (_, e) =>

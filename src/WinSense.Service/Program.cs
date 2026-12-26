@@ -12,16 +12,13 @@ if (args is ["--console", var folder])
     return 0;
 }
 
-// The Start menu entry. Runs as the normal user and only talks to the service.
-if (args is ["--control"])
-{
-    ControlBox.Show();
-    return 0;
-}
-
 // Started by the app with a UAC prompt, for the only two things it can't do as a normal user.
 if (args is ["--start-service"]) return Repair.StartService();
 if (args is ["--repair-driver"]) return Repair.InstallDriver();
+
+// It uses almost no processor time, so going first costs others nothing and keeps input quick at boot and in games.
+try { using var self = System.Diagnostics.Process.GetCurrentProcess(); self.PriorityClass = System.Diagnostics.ProcessPriorityClass.High; }
+catch (System.ComponentModel.Win32Exception) { }
 
 ServiceBase.Run(new WinSenseService());
 return 0;
