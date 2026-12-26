@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using WinSense.Core.Config;
 using WinSense.Core.Input;
 using WinSense.Core.Ipc;
 using WinSense.Core.Output;
@@ -14,18 +15,18 @@ namespace WinSense.App.Tests;
 
 public class WindowTests
 {
-    public static TheoryData<string, string, string> States => new()
+    public static TheoryData<string, string, string, string> States => new()
     {
-        { "working", "Working. Your DualSense is acting as an Xbox controller.", "Turn off" },
-        { "waiting", "Ready. Press the PS button on a controller to connect it.", "Turn off" },
-        { "off", "Off. Controllers behave normally.", "Turn on" },
-        { "off-until-restart", "Off. Controllers behave normally.", "Turn on" },
-        { "blocked", "The controller is probably being blocked by DS4Windows.", "Try again" },
-        { "blocked-unknown", "Another program is blocking the controller.", "Try again" },
-        { "driver-missing", "The virtual controller driver isn't installed.", "Repair" },
-        { "problem", "The controller connected, but something went wrong.", "Try again" },
-        { "service-stopped", "The background service isn't running.", "Start service" },
-        { "four-controllers", "Working. 4 controllers are acting as Xbox controllers.", "Turn off" },
+        { "working", "Working", "Working. Your DualSense is acting as an Xbox controller.", "Turn off" },
+        { "waiting", "Ready", "Ready. Press the PS button on a controller to connect it.", "Turn off" },
+        { "off", "Off", "Off. Controllers behave normally.", "Turn on" },
+        { "off-until-restart", "Off", "Off. Controllers behave normally.", "Turn on" },
+        { "blocked", "Needs attention", "The controller is probably being blocked by DS4Windows.", "Try again" },
+        { "blocked-unknown", "Needs attention", "Another program is blocking the controller.", "Try again" },
+        { "driver-missing", "Needs attention", "The virtual controller driver isn't installed.", "Repair" },
+        { "problem", "Needs attention", "The controller connected, but something went wrong.", "Try again" },
+        { "service-stopped", "Needs attention", "The background service isn't running.", "Start service" },
+        { "four-controllers", "Working", "Working. 4 controllers are acting as Xbox controllers.", "Turn off" },
     };
 
     static StatusReport? Make(string name)
@@ -52,12 +53,13 @@ public class WindowTests
     }
 
     [Theory, MemberData(nameof(States))]
-    public Task Status_says_whether_it_works_and_offers_the_right_button(string name, string sentence, string button) =>
+    public Task Status_says_whether_it_works_and_offers_the_right_button(string name, string word, string sentence, string button) =>
         Run(new FakeService { Status = Make(name) }, w =>
         {
             string words = Words(w);
-            Assert.Contains(sentence, words);
-            Assert.Equal(name is "working" or "waiting" ? [button, "Add a controller"] : [button], All<Button>(w).Select(b => b.Content));
+            if (name is not ("working" or "four-controllers" or "waiting")) Assert.Contains(sentence, words);
+            Assert.Contains(word, words.Split('\n'));
+            Assert.Single(All<Button>(w), b => b.Content is "Turn off" or "Turn on" or "Try again" or "Repair" or "Start service" && (string)b.Content == button);
             if (name == "four-controllers") Assert.Contains("4: DualShock 4", words);
             if (name == "off") Assert.Contains("stays off, even after a restart", words);
             if (name == "off-until-restart") Assert.Contains("back on when the PC restarts", words);
@@ -72,66 +74,182 @@ public class WindowTests
         await Settle();
         ButtonNamed(w, "Turn on").Press();
         await Settle();
-        Assert.Contains("Ready.", Words(w));
+        Assert.Contains("Ready", Words(w));
     });
 
     [Fact]
-    public async Task A_refusal_is_shown_on_the_status_page()
+    public async Task A_refusal_is_shown_on_every_page()
     {
         await Run(new FakeService { Refuse = "It couldn't be saved." }, async w =>
         {
-            ButtonNamed(w, "Turn off").Press();
-            await Settle();
-            Assert.Contains("It couldn't be saved.", Words(w));
-        });
-    }
-
-    [Fact]
-    public async Task Pressing_a_button_lights_its_row_and_only_while_the_page_is_open()
-    {
-        var service = new FakeService();
-        await Run(service, async w =>
-        {
-            w.Show(1);
-            await Settle();
-            Assert.Equal(1, service.Asked.Last(r => r.Type == RequestType.SubscribeInput).Controller);
-            service.Send(new LiveInput
+            for (int page = 0; page < 3; page++)
             {
-                Controller = 1, Buttons = 1u << (int)PadButton.Circle | 1u << (int)PadButton.L1 | 1u << (int)PadButton.DpadUp,
-                LeftX = 230, LeftY = 60, RightX = 128, RightY = 128, LeftTrigger = 0, RightTrigger = 170,
-            });
-            await Settle();
-            Assert.Equal(["Circle", "L1", "D-pad up"], Lit());
-            Picture(w, "controller");
-            service.Send(new LiveInput()); // nothing to show, for example because the PC was locked
-            await Settle();
-            Assert.Empty(Lit());
-            w.Show(0);
-            await Settle();
-            Assert.Equal(0, service.Asked.Last(r => r.Type == RequestType.SubscribeInput).Controller);
+                w.Show(page);
+                ButtonNamed(w, "Turn off").Press();
+                await Settle();
+                Assert.Contains("It couldn't be saved.", Words(w));
+            }
+        });
+    }
 
-            string[] Lit() => [.. All<TextBlock>(w).Where(t => t.Foreground == App.Current.Resources["Accent"]).Select(t => t.Text)];
+    static LiveInput Pressed(int id, params PadButton[] buttons) => new()
+    {
+        Controller = id, Buttons = buttons.Aggregate(0u, (all, b) => all | 1u << (int)b), LeftX = 230, LeftY = 60, RightX = 128, RightY = 128, RightTrigger = 170,
+    };
+
+    static LiveInput Resting(int id) => new() { Controller = id, LeftX = 128, LeftY = 128, RightX = 128, RightY = 128 };
+
+    static Button Spot(DependencyObject root, string name) => All<Button>(root).Single(b => b.Content is null && AutomationProperties.GetName(b).StartsWith(name + ":"));
+    static T Named<T>(DependencyObject root, string name) where T : DependencyObject => All<T>(root).Single(c => AutomationProperties.GetName(c) == name);
+
+    [Fact]
+    public async Task Every_connected_controller_moves_whether_it_is_chosen_or_not()
+    {
+        var service = new FakeService { Status = Make("four-controllers") };
+        await Run(service, async w =>
+        {
+            Assert.True(service.Asked.Last(r => r.Type == RequestType.SubscribeInput).Live);
+            GamepadView[] tiles = [.. All<RadioButton>(w).Where(r => r.GroupName == "Connected").Select(r => All<GamepadView>(r).Single())];
+            GamepadView large = All<PadMap>(w).Single().View;
+            Assert.Equal(4, tiles.Length);
+            service.Send(Resting(1), Pressed(2, PadButton.Circle, PadButton.L1), Pressed(3, PadButton.TouchpadLeft, PadButton.DpadUp), Pressed(4, PadButton.Touchpad));
+            await Settle();
+            Assert.Equal([1, 2, 3, 4], tiles.Select(t => t.Input!.Controller));
+            Assert.NotEqual(0u, tiles[1].Input!.Buttons);
+            Assert.Equal(1, large.Input!.Controller);
+            Picture(w, "controllers-four");
+
+            RadioButton second = All<RadioButton>(w).Where(r => r.GroupName == "Connected").ElementAt(1);
+            second.IsChecked = true;
+            await Settle();
+            Assert.Equal(2, large.Input!.Controller);
+            Assert.Contains("Circle acts as B", Words(w));
+            Assert.Contains("L1 acts as Left bumper", Words(w));
+            Picture(w, "controllers-second");
+
+            service.Send(); // nothing to show, for example because the PC was locked
+            await Settle();
+            Assert.All([large, .. tiles], t => Assert.Null(t.Input));
+            w.Show(1);
+            await Settle();
+            Assert.False(service.Asked.Last(r => r.Type == RequestType.SubscribeInput).Live);
         });
     }
 
     [Fact]
-    public async Task Remapping_is_saved_and_can_be_reset()
+    public async Task Pointing_at_a_button_says_what_it_does_and_clicking_changes_it()
     {
         var service = new FakeService();
         await Run(service, async w =>
         {
-            w.Show(1);
+            Assert.DoesNotContain("Reset buttons", All<Button>(w).Select(b => b.Content));
+            Assert.DoesNotContain(All<ComboBox>(w), c => AutomationProperties.GetName(c).StartsWith("What "));
+            PadMap map = All<PadMap>(w).Single();
+            // The mouse and the keyboard go the same way.
+            w.Activate();
+            Spot(w, "Cross").Focus();
             await Settle();
-            Assert.False(ButtonNamed(w, "Reset buttons").IsEnabled);
-            ComboBox cross = All<ComboBox>(w).Single(c => AutomationProperties.GetName(c) == "What Cross does");
-            cross.SelectedItem = Pages.ControllerPage.Targets.First(t => t.Value == XboxButton.B);
+            Assert.Equal(PadButton.Cross, map.View.Pointed);
+            Assert.Equal("Cross acts as\nA", Words(map));
+            Picture(w, "controller-pointed");
+            await Settle(1300); // the status comes in every second
+            Assert.Equal("Cross acts as\nA", Words(map));
+
+            Spot(w, "Cross").Press();
+            await Settle();
+            ComboBox does = Named<ComboBox>(w, "What Cross does");
+            Assert.Equal("A", does.SelectedItem.ToString());
+            await Settle(1300);
+            Assert.True(does.IsDropDownOpen);
+            does.SelectedItem = PadNames.Targets.First(t => t.Value == XboxButton.B);
+            does.IsDropDownOpen = false;
             await Settle(700);
-            Assert.Equal(XboxButton.B, service.Settings.Buttons[PadButton.Cross]);
+            Assert.Equal(XboxButton.B, service.Settings.For("0000000000000001").Buttons[PadButton.Cross]);
+            Assert.Equal(XboxButton.A, service.Settings.Buttons[PadButton.Cross]);
+            Assert.Contains(PadButton.Cross, map.View.Changed);
+            Assert.Equal("Cross: B", AutomationProperties.GetName(Spot(w, "Cross")));
             Picture(w, "controller-changed");
+
+            foreach (var (side, target) in new[] { ("left", XboxButton.X), ("right", XboxButton.Y) })
+            {
+                Spot(w, "Touchpad " + side).Press();
+                await Settle();
+                Named<ComboBox>(w, $"What Touchpad {side} does").SelectedItem = PadNames.Targets.First(t => t.Value == target);
+            }
+            await Settle(700);
+            var b = service.Settings.For("0000000000000001").Buttons;
+            Assert.Equal((XboxButton.X, XboxButton.X, XboxButton.Y), (b[PadButton.Touchpad], b[PadButton.TouchpadLeft], b[PadButton.TouchpadRight]));
+
             ButtonNamed(w, "Reset buttons").Press();
             await Settle(700);
-            Assert.Equal(XboxButton.A, service.Settings.Buttons[PadButton.Cross]);
-            Assert.Equal("A", cross.SelectedItem.ToString());
+            Assert.Equal(XboxButton.A, service.Settings.For("0000000000000001").Buttons[PadButton.Cross]);
+            Assert.Empty(map.View.Changed);
+        });
+    }
+
+    [Fact]
+    public Task Every_button_on_the_drawing_can_be_reached_with_the_arrow_keys() => Run(new FakeService(), w =>
+    {
+        w.Activate();
+        Button[] spots = [.. All<Button>(All<PadMap>(w).Single())];
+        Assert.Equal(20, spots.Length);
+        var reached = new HashSet<Button> { spots[0] };
+        var todo = new Queue<Button>(reached);
+        while (todo.TryDequeue(out Button? now))
+            foreach (var way in new[] { FocusNavigationDirection.Left, FocusNavigationDirection.Right, FocusNavigationDirection.Up, FocusNavigationDirection.Down })
+                if (now.PredictFocus(way) is Button next && reached.Add(next)) todo.Enqueue(next);
+        Assert.Empty(spots.Except(reached).Select(AutomationProperties.GetName));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public async Task A_dualshock_4_has_no_mic_button_and_one_touchpad_button()
+    {
+        var service = new FakeService();
+        service.Status = service.Status! with { Controllers = [FakeService.Pad(1) with { Model = PadModel.DualShock4 }] };
+        await Run(service, async w =>
+        {
+            string[] names = [.. All<Button>(All<PadMap>(w).Single()).Select(b => AutomationProperties.GetName(b).Split(':')[0])];
+            Assert.Equal(18, names.Length);
+            Assert.Contains("Share", names);
+            Assert.Contains("Touchpad", names);
+            service.Send(Pressed(1, PadButton.Touchpad, PadButton.Create));
+            await Settle();
+            Picture(w, "controller-dualshock-4");
+        });
+    }
+
+    [Fact]
+    public async Task Opening_the_window_changes_nothing_and_edits_are_saved_once()
+    {
+        var service = new FakeService();
+        await Run(service, async w =>
+        {
+            w.Show(1);
+            await Settle(200);
+            Picture(w, "settings");
+            w.Show(0);
+            await Settle(700);
+            Assert.DoesNotContain(service.Asked, r => r.Type == RequestType.SetSettings);
+
+            foreach (int v in new[] { 90, 80, 60 }) Named<Slider>(w, "Rumble strength").Value = v;
+            Named<ComboBox>(w, "Light bar colour").SelectedIndex = 3;
+            Named<Slider>(w, "Left stick dead zone").Value = 12;
+            Named<Slider>(w, "R2 dead zone").Value = 10;
+            Named<Slider>(w, "Triggers count as fully pressed at").Value = 80;
+            await Settle(700);
+            Assert.Single(service.Asked, r => r.Type == RequestType.SetSettings);
+            PadSettings own = service.Settings.For("0000000000000001");
+            Assert.Equal((60, 12, 10, 80), (own.RumbleStrength, own.LeftStickDeadZone, own.RightTriggerDeadZone, own.TriggerFullPress));
+            Assert.True(own.LightBar is { Change: true, Red: 0, Green: 255, Blue: 0 });
+            Assert.Contains("Saved", Words(w));
+            service.Send(Pressed(1, PadButton.R1));
+            await Settle();
+            Picture(w, "controller-settings-1");
+            ScrollViewer scroll = All<ScrollViewer>(w).Last(s => s.ScrollableHeight > 0);
+            scroll.ScrollToEnd();
+            await Settle();
+            Picture(w, "controller-settings-2");
             ButtonNamed(w, "Test rumble").Press();
             await Settle();
             Assert.Contains(service.Asked, r => r is { Type: RequestType.TestRumble, Controller: 1 });
@@ -139,37 +257,42 @@ public class WindowTests
     }
 
     [Fact]
-    public async Task Opening_the_settings_changes_nothing_and_edits_are_saved_once()
+    public async Task Each_controller_has_its_own_settings_and_a_reset_can_be_undone()
     {
+        const string first = "0000000000000001", second = "0000000000000002";
         var service = new FakeService();
+        service.Status = service.Status! with { Controllers = [FakeService.Pad(1), FakeService.Pad(2, ConnectionType.Usb)] };
+        service.Settings.LeftStickDeadZone = 4;
         await Run(service, async w =>
         {
-            w.Show(2);
+            RadioButton[] tiles = [.. All<RadioButton>(w).Where(r => r.GroupName == "Connected")];
+            Slider slider = Named<Slider>(w, "Left stick dead zone");
+            Assert.Equal(4, slider.Value);
+            slider.Value = 12;
+            tiles[1].IsChecked = true;
+            Assert.Equal(4, slider.Value);
+            slider.Value = 20;
+            tiles[0].IsChecked = true;
+            Assert.Equal(12, slider.Value);
             await Settle(700);
-            Assert.DoesNotContain(service.Asked, r => r.Type == RequestType.SetSettings);
-            Picture(w, "settings-1");
-            ScrollViewer scroll = All<ScrollViewer>(w).First(s => s.ScrollableHeight > 0);
-            scroll.ScrollToVerticalOffset(380);
-            await Settle();
-            Picture(w, "settings-2");
-            scroll.ScrollToVerticalOffset(scroll.ScrollableHeight - 340);
-            await Settle();
-            Picture(w, "settings-battery");
-            scroll.ScrollToEnd();
-            await Settle();
-            Picture(w, "settings-3");
+            Assert.Equal((4, 12, 20), (service.Settings.LeftStickDeadZone, service.Settings.For(first).LeftStickDeadZone, service.Settings.For(second).LeftStickDeadZone));
 
-            Slider slider = All<Slider>(w).Single(s => AutomationProperties.GetName(s) == "Rumble strength");
-            foreach (int v in new[] { 90, 80, 60 }) slider.Value = v;
-            All<ComboBox>(w).Single(c => AutomationProperties.GetName(c) == "Light bar colour").SelectedIndex = 3;
+            ButtonNamed(w, "Reset this controller").Press();
+            Assert.Equal(0, slider.Value);
+            ButtonNamed(w, "Undo the reset").Press();
+            Assert.Equal(12, slider.Value);
+            ButtonNamed(w, "Reset this controller").Press();
             await Settle(700);
-            Assert.Single(service.Asked, r => r.Type == RequestType.SetSettings);
-            Assert.Equal(60, service.Settings.RumbleStrength);
-            Assert.True(service.Settings.LightBar is { Change: true, Red: 0, Green: 255, Blue: 0 });
-            Assert.Contains("Saved", Words(w));
-            scroll.ScrollToVerticalOffset(150);
-            await Settle();
-            Picture(w, "settings-light-bar");
+            Assert.Equal((4, 0, 20), (service.Settings.LeftStickDeadZone, service.Settings.For(first).LeftStickDeadZone, service.Settings.For(second).LeftStickDeadZone));
+
+            // With none connected, this is what a new controller starts with.
+            service.Status = service.Status! with { State = ServiceState.Waiting, Controllers = [] };
+            await Settle(1300);
+            Assert.Equal(4, slider.Value);
+            Assert.Contains("for the first time", Words(w));
+            slider.Value = 6;
+            await Settle(700);
+            Assert.Equal((6, 2), (service.Settings.LeftStickDeadZone, service.Settings.Controllers.Count));
         });
     }
 
@@ -179,7 +302,7 @@ public class WindowTests
         var service = new FakeService();
         await Run(service, async w =>
         {
-            w.Show(2);
+            w.Show(1);
             await Settle();
             TextBox name = All<TextBox>(w).Single(t => AutomationProperties.GetName(t).StartsWith("Program name"));
             name.Text = @"C:\Games\fc26.exe";
@@ -204,8 +327,6 @@ public class WindowTests
         var service = new FakeService { Refuse = "The change couldn't be saved." };
         await Run(service, async w =>
         {
-            w.Show(2);
-            await Settle();
             Slider slider = All<Slider>(w).Single(s => AutomationProperties.GetName(s) == "Rumble strength");
             slider.Value = 40;
             await Settle(700);
@@ -217,14 +338,15 @@ public class WindowTests
     [Fact]
     public Task Without_the_service_the_pages_say_so() => Run(new FakeService { Status = null }, async w =>
     {
-        w.Show(2);
-        await Settle();
-        Assert.Contains("settings can't be changed", Words(w));
-        Assert.Empty(All<Slider>(w));
-        w.Show(1);
-        await Settle();
-        Assert.Contains("The background service isn't running", Words(w));
-        Assert.All(All<ComboBox>(w), c => Assert.False(c.IsEnabled));
+        for (int page = 0; page < 2; page++)
+        {
+            w.Show(page);
+            await Settle();
+            Assert.Contains("The background service isn't running", Words(w));
+            Assert.Contains("ettings can't be changed", Words(w));
+            Assert.Empty(All<Slider>(w));
+            Assert.Empty(All<CheckBox>(w));
+        }
     });
 
     [Fact]
@@ -233,7 +355,7 @@ public class WindowTests
         string folder = SampleLog();
         await Run(new FakeService(), async w =>
         {
-            w.Show(3);
+            w.Show(2);
             await Settle(400);
             ListBox list = All<ListBox>(w).Single();
             Assert.Contains("Settings changed", list.Items[0].ToString());
@@ -246,7 +368,7 @@ public class WindowTests
         Directory.Delete(folder, true);
     }
 
-    [Theory, InlineData(0), InlineData(1), InlineData(2), InlineData(3)]
+    [Theory, InlineData(0), InlineData(1), InlineData(2)]
     public Task Everything_has_a_name_and_can_be_reached_with_the_tab_key(int page) => Run(new FakeService(), async w =>
     {
         w.Show(page);
@@ -266,12 +388,14 @@ public class WindowTests
             if (next is null || reached.Contains(next)) break;
             now = next;
         }
-        Assert.Empty(wanted.Except(reached.OfType<UIElement>()).Select(UIElementName));
+        // The drawing is one stop, and the arrow keys go from button to button.
+        if (page == 0) Assert.Contains(reached, r => r is Button { Content: null });
+        Assert.Empty(wanted.Where(c => c is not Button { Content: null }).Except(reached.OfType<UIElement>()).Select(UIElementName));
     });
 
     static string UIElementName(UIElement e) => AutomationProperties.GetName(e) is { Length: > 0 } n ? n : (e as ContentControl)?.Content as string ?? "";
 
-    [Theory, InlineData(700, 440), InlineData(1300, 850)]
+    [Theory, InlineData(800, 520), InlineData(1300, 850)]
     public Task Nothing_is_cut_off_when_the_window_is_small_or_large(int width, int height) =>
         Run(new FakeService { Status = Make("four-controllers") }, async w =>
         {
@@ -309,68 +433,15 @@ public class WindowTests
     });
 
     [Fact]
-    public Task Sharing_by_choice_is_mentioned_without_a_warning_for_each_controller()
+    public Task Sharing_by_choice_gives_no_warning()
     {
         var service = new FakeService { Status = Make("four-controllers") };
         service.Settings = service.Settings with { ShareController = true };
         return Run(service, w =>
         {
-            Assert.Contains("Shared with other apps, as set.", Words(w));
-            Assert.DoesNotContain("also open in another program", Words(w));
+            All<RadioButton>(w).Where(r => r.GroupName == "Connected").ElementAt(2).IsChecked = true;
+            Assert.DoesNotContain("Another program has it open too", Words(w));
             return Task.CompletedTask;
-        });
-    }
-
-    [Fact]
-    public async Task Each_controller_gets_its_own_dead_zones()
-    {
-        var service = new FakeService();
-        service.Status = service.Status! with { Controllers = [FakeService.Pad(1), FakeService.Pad(2, ConnectionType.Usb)] };
-        service.Settings.LeftStickDeadZone = 4;
-        await Run(service, async w =>
-        {
-            w.Show(2);
-            await Settle(1200);
-            ComboBox which = All<ComboBox>(w).Single(c => AutomationProperties.GetName(c) == "Controller these settings are for");
-            Slider slider = All<Slider>(w).Single(s => AutomationProperties.GetName(s) == "Left stick dead zone");
-            Assert.Equal((3, 0, 4), (which.Items.Count, which.SelectedIndex, slider.Value));
-            Assert.Contains("A change here is only for this one", Words(w));
-            slider.Value = 12;
-            which.SelectedIndex = 1;
-            Assert.Equal(4, slider.Value);
-            slider.Value = 20;
-            which.SelectedIndex = 0;
-            Assert.Equal(12, slider.Value);
-            All<ScrollViewer>(w).First(s => s.ScrollableHeight > 0).ScrollToVerticalOffset(230);
-            await Settle(1500);
-            Picture(w, "settings-own");
-            Assert.Equal((4, 12, 20), (service.Settings.LeftStickDeadZone, service.Settings.TuningFor("0000000000000001").LeftStickDeadZone, service.Settings.TuningFor("0000000000000002").LeftStickDeadZone));
-
-            ButtonNamed(w, "Use the shared ones again").Press();
-            Assert.Equal(4, slider.Value);
-            service.Status = service.Status! with { Controllers = [] };
-            await Settle(1300);
-            Assert.Equal((1, 0, 4), (which.Items.Count, which.SelectedIndex, slider.Value));
-            Assert.Equal("0000000000000002", Assert.Single(service.Settings.Controllers).Key);
-        });
-    }
-
-    [Fact]
-    public async Task Both_sides_of_the_touchpad_can_be_set()
-    {
-        var service = new FakeService();
-        await Run(service, async w =>
-        {
-            w.Show(1);
-            await Settle();
-            foreach (var (side, target) in new[] { ("left", 0), ("right", 1) })
-                All<ComboBox>(w).Single(c => AutomationProperties.GetName(c) == $"What Touchpad {side} does").SelectedIndex = target;
-            await Settle(700);
-            var b = service.Settings.Buttons;
-            Assert.Equal((XboxButton.A, XboxButton.A, XboxButton.B), (b[PadButton.Touchpad], b[PadButton.TouchpadLeft], b[PadButton.TouchpadRight]));
-            service.Send(new LiveInput { Controller = 1, Buttons = 1u << (int)PadButton.TouchpadRight, LeftX = 128, LeftY = 128, RightX = 128, RightY = 128 });
-            await Settle();
-            Picture(w, "controller-touchpad");
         });
     }
 }

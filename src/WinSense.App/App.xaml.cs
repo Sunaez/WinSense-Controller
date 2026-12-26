@@ -102,7 +102,7 @@ public partial class App : Application
                 break;
             case TrayCommand.OffUntilRestart: await Power(PowerMode.OffUntilRestart); break;
             case TrayCommand.Open: Open(); break;
-            case TrayCommand.Logs: Open(3); break;
+            case TrayCommand.Logs: Open(2); break;
             case TrayCommand.Quit: Quit(); break;
         }
 

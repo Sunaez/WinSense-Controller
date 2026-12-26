@@ -4,7 +4,7 @@ Makes a DualSense, DualSense Edge or DualShock 4 act as an Xbox 360 controller o
 
 ## Install, update or repair
 
-Download [`WinSenseController-Setup.exe`](download/WinSenseController-Setup.exe) (version 0.5.0) and run it. The page before **Install** lists everything it will change.
+Download [`WinSenseController-Setup.exe`](download/WinSenseController-Setup.exe) (version 0.6.0) and run it. The page before **Install** lists everything it will change.
 
 - A newer setup file replaces the installed version and keeps your settings. The same version repairs it. An older one changes nothing.
 - The old version is only removed once the new service is running. If it doesn't start, the old one is put back.
@@ -18,16 +18,15 @@ Uninstall it in Settings > Apps > Installed apps.
 
 Open **WinSenseController** from the Start menu or the tray icon. Right-click the tray icon to turn it off, or off until the PC restarts. Quitting the tray icon doesn't stop the controller.
 
-![Controller page](docs/screenshots/controller.png)
+![Controllers page with four controllers](docs/screenshots/controllers.png)
 
-- **When the PC turns on:** it works immediately, even at the lock screen. You can make it wait until someone signs in instead.
-- **Buttons:** change what each one does. On a DualSense, the left and right side of the touchpad can do different things. The lock screen keeps the standard layout, so a change can't lock you out.
-- **Sticks and triggers:** dead zones and hair triggers, separately for each controller, and inverted or swapped sticks for all of them.
-- **Turbo:** see below.
-- **Controller:** rumble strength, light bar, and turning off a Bluetooth controller that isn't used.
-- **Notifications:** controller connected, low battery, problems, and a warning when a game you list starts.
+- **Controllers:** every connected controller is at the top and moves as you use it, whether it's selected or not. Select one to see it large and change its settings.
+- **Buttons:** point at a button on the drawing to see what it does, and click it to change it. On a DualSense, the left and right side of the touchpad can do different things. The lock screen keeps the standard layout, so a change can't lock you out.
+- **Everything else about a controller** is next to the drawing: dead zones, hair triggers, inverted or swapped sticks, turbo, rumble, light bar, and turning it off when it isn't used.
+- **Settings:** what concerns the PC. When it starts working, the battery level in other apps, notifications, and a warning when a game you list starts.
+- **The top bar** says whether it works, on every page, and has the button to turn it off or fix it.
 
-More pictures: [Status](docs/screenshots/status.png), [Adding a controller](docs/screenshots/add-controller.png), [Settings](docs/screenshots/settings.png), [Logs](docs/screenshots/logs.png), [Tray icon](docs/screenshots/tray.png). The controllers and log lines in them are made up.
+More pictures: [One controller](docs/screenshots/controller.png), [Changing a button](docs/screenshots/button.png), [Adding a controller](docs/screenshots/add-controller.png), [Settings](docs/screenshots/settings.png), [Logs](docs/screenshots/logs.png), [Tray icon](docs/screenshots/tray.png). The controllers and log lines in them are made up.
 
 ### Turbo
 
@@ -45,15 +44,15 @@ The flashes appear when you choose a step, and repeat while you use it. They sta
 - The game doesn't see the PS button or the trigger while you choose. For this to work, a tap of the PS button now counts when you let go of it.
 - Turbo never works at the lock screen. It is off again after the PC was locked or the controller disconnected.
 - After flashing, the light bar goes back to the colour you chose, or to blue if you didn't choose one.
-- Turn the whole feature off under **Settings > Turbo**. Some online games don't allow turbo, so check their rules.
+- Turn it off for a controller under **Triggers** on its page. Some online games don't allow turbo, so check their rules.
 
 ### Settings for each controller
 
-Under **Settings > Dead zones and triggers**, choose the controller first. It keeps its own values, by cable and by Bluetooth. Controllers without their own values share the ones under **Every other controller**.
+Each controller has its own settings and keeps them, by cable and by Bluetooth. **Reset this controller** puts everything back to normal. With no controller connected, the page shows what a new controller starts with.
 
 ### Several controllers
 
-Up to four work at once, in any mix. **Add a controller** on the Status page explains how to connect another one. From the second one on, each shows its number on its lights: small white lights on a DualSense, or blue, red, green and pink on a DualShock 4. A controller connected by cable and Bluetooth at the same time counts once.
+Up to four work at once, in any mix. **Add a controller** on the Controllers page explains how to connect another one. From the second one on, each shows its number on its lights: small white lights on a DualSense, or blue, red, green and pink on a DualShock 4. A controller connected by cable and Bluetooth at the same time counts once.
 
 Sony's USB wireless adapter for the DualShock 4 isn't supported. Use a cable or Bluetooth.
 
@@ -66,9 +65,9 @@ This program keeps the real controller to itself, so games don't see two. That a
 
 ## What has been tested
 
-- **Version 0.3.0** works on a real Windows 11 laptop with a DualSense, including after a restart and at the lock screen.
-- **Version 0.4.0** shows a controller's battery level in BatteryHub on that laptop.
-- **So far only tested with automated tests and simulated Windows:** the DualShock 4, several controllers, and everything new in 0.5.0: turbo and its flashes, settings for each controller, the two touchpad sides, and the battery level of controllers on a cable.
+- **On a real Windows 11 laptop:** version 0.5.0 works with a DualSense, and BatteryHub shows its battery level. The lock screen after a restart was checked with version 0.3.0.
+- **Not confirmed on real hardware yet:** the DualShock 4, several controllers at once, and the battery level of a controller on a cable.
+- **So far only tested with automated tests and simulated Windows:** everything new in 0.6.0, which is the new window and separate settings for everything on each controller.
 
 ## Going back to the prototype
 

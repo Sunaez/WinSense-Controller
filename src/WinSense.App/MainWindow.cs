@@ -15,7 +15,7 @@ interface IPage
 
 sealed partial class MainWindow : Window
 {
-    static readonly string[] Names = ["Status", "Controller", "Settings", "Logs"];
+    static readonly string[] Names = ["Controllers", "Settings", "Logs"];
 
     readonly UserControl[] pages;
     readonly RadioButton[] links;
@@ -29,7 +29,7 @@ sealed partial class MainWindow : Window
     {
         Title = "WinSenseController";
         Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/WinSense.App;component/app.ico"));
-        (Width, Height, MinWidth, MinHeight) = (760, 520, 700, 440);
+        (Width, Height, MinWidth, MinHeight) = (980, 700, 800, 520);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Brush("Back");
         Foreground = Ui.Brush("Ink");
@@ -37,17 +37,24 @@ sealed partial class MainWindow : Window
         FontSize = 14;
         UseLayoutRounding = true;
 
-        pages = [new StatusPage(model), new ControllerPage(model), new SettingsPage(model), new LogsPage(model, logFolder)];
+        pages = [new ControllersPage(model), new SettingsPage(model), new LogsPage(model, logFolder)];
         links = [.. Names.Select(Link)];
-        var side = new StackPanel { Margin = new Thickness(0, 20, 0, 0) };
-        foreach (RadioButton link in links) side.Children.Add(link);
+        var status = new StatusHeader(model);
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (RadioButton link in links) tabs.Children.Add(link);
+        var top = new DockPanel { Height = 54, Margin = new Thickness(12, 0, 24, 0) };
+        DockPanel.SetDock(tabs, Dock.Left);
+        top.Children.Add(tabs);
+        top.Children.Add(status.Bar);
 
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(144) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.Children.Add(new Border { Background = Ui.Brush("Raised"), BorderBrush = Ui.Brush("Line"), BorderThickness = new Thickness(0, 0, 1, 0), Child = side });
-        grid.Children.Add(content.At(0, 1));
-        Content = grid;
+        var all = new DockPanel();
+        foreach (FrameworkElement e in new[] { new Border { Child = top, Background = Ui.Brush("Raised"), BorderBrush = Ui.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) }, status.Strip })
+        {
+            DockPanel.SetDock(e, Dock.Top);
+            all.Children.Add(e);
+        }
+        all.Children.Add(content);
+        Content = all;
 
         Show(0);
         IsVisibleChanged += (_, _) => Watch();
@@ -98,7 +105,7 @@ sealed partial class MainWindow : Window
     void DarkTitleBar()
     {
         nint window = new WindowInteropHelper(this).Handle;
-        int dark = 1, colour = 0x141211; // BGR
+        int dark = 1, colour = 0x241F1C; // the top bar, as BGR
         DwmSetWindowAttribute(window, 20, ref dark, 4);
         DwmSetWindowAttribute(window, 35, ref colour, 4);
     }

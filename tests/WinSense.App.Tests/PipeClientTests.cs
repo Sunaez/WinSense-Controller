@@ -18,7 +18,7 @@ public class PipeClientTests
         {
             Request r = Protocol.ParseRequest(body, out string error) ?? throw new InvalidOperationException(error);
             got.Add(r);
-            if (r.Type == RequestType.SubscribeInput) await pipe.WriteAsync(Protocol.Encode(new Response { Type = ResponseType.Input, Input = new LiveInput { Controller = 2 } }));
+            if (r.Type == RequestType.SubscribeInput) await pipe.WriteAsync(Protocol.Encode(new Response { Type = ResponseType.Input, Input = [new LiveInput { Controller = 1 }, new LiveInput { Controller = 2 }] }));
             await pipe.WriteAsync(Protocol.Encode(r.Type == RequestType.Reconnect
                 ? new Response { Id = r.Id, Type = ResponseType.Error, Error = "No." }
                 : new Response { Id = r.Id, Type = ResponseType.Status, Status = new StatusReport { State = ServiceState.Waiting } }));
@@ -32,10 +32,10 @@ public class PipeClientTests
     {
         int live = 0;
         var client = new PipeClient(name);
-        client.Input += i => { if (i.Controller == 2) Interlocked.Increment(ref live); };
+        client.Input += i => { if (i is [_, { Controller: 2 }]) Interlocked.Increment(ref live); };
 
         Task<List<Request>> first = Serve(3);
-        Response[] both = await Task.WhenAll(client.AskAsync(new Request { Type = RequestType.GetStatus }), client.AskAsync(new Request { Type = RequestType.SubscribeInput, Controller = 2 }));
+        Response[] both = await Task.WhenAll(client.AskAsync(new Request { Type = RequestType.GetStatus }), client.AskAsync(new Request { Type = RequestType.SubscribeInput, Live = true }));
         Assert.Equal(ServiceState.Waiting, both[0].Status!.State);
         var refused = await Assert.ThrowsAsync<ProtocolException>(() => client.AskAsync(new Request { Type = RequestType.Reconnect }));
         Assert.Equal("No.", refused.Message);
@@ -45,7 +45,7 @@ public class PipeClientTests
         await Assert.ThrowsAsync<ServiceUnavailableException>(() => client.AskAsync(new Request { Type = RequestType.GetStatus }));
         Task<List<Request>> second = Serve(2);
         await client.AskAsync(new Request { Type = RequestType.GetStatus });
-        Assert.Contains(await second, r => r is { Type: RequestType.SubscribeInput, Controller: 2 });
+        Assert.Contains(await second, r => r is { Type: RequestType.SubscribeInput, Live: true });
         Assert.Equal(2, live);
     }
 }

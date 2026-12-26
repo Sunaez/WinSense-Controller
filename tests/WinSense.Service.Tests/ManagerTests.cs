@@ -194,13 +194,13 @@ public sealed class ManagerTests : IDisposable
     public void Test_rumble_and_live_view_need_a_connected_controller()
     {
         Assert.False(manager.TestRumble(1));
-        Assert.False(manager.TryGetLive(1, out _));
+        Assert.Empty(manager.GetLive());
         FakePad pad = Connect();
         bus.Next();
         WaitFor(ServiceState.Working);
         Assert.True(manager.TestRumble(1));
         Assert.NotNull(pad.NextWritten());
-        Assert.True(manager.TryGetLive(1, out _));
+        Assert.Equal(1, Assert.Single(manager.GetLive()).Id);
         Assert.False(manager.TestRumble(2));
     }
 
@@ -361,7 +361,7 @@ public sealed class ManagerTests : IDisposable
     [Fact]
     public void Each_controller_follows_its_own_dead_zones_from_the_first_report()
     {
-        var settings = new Settings { Controllers = new() { [PadKey.For(21)!] = new PadTuning { LeftStickDeadZone = 50 } } };
+        var settings = new Settings { Controllers = new() { [PadKey.For(21)!] = new PadSettings { LeftStickDeadZone = 50 } } };
         manager.Apply(settings, false);
         FakePad own = source.Add(address: 21);
         manager.Wake();
@@ -375,10 +375,23 @@ public sealed class ManagerTests : IDisposable
         Assert.Equal(150 * 257 - 32768, otherXbox.Next().LeftX);
         WaitForCount(2);
         Assert.Equal([PadKey.For(21), PadKey.For(22)], manager.GetStatus().Controllers.Select(c => c.Key));
+        Assert.Equal([1, 2], manager.GetLive().Select(c => c.Id)); // both can be shown at once
 
-        manager.Apply(settings.WithTuning(PadKey.For(22), new PadTuning { LeftStickDeadZone = 50 }).WithoutTuning(PadKey.For(21)!), false);
+        manager.Apply(settings.With(PadKey.For(22), p => p with { LeftStickDeadZone = 50 }).With(PadKey.For(21), p => p.Standard()), false);
         Assert.Equal(150 * 257 - 32768, ownXbox.Next().LeftX);
         Assert.Equal(0, otherXbox.Next().LeftX);
+    }
+
+    [Fact]
+    public void Each_controller_has_its_own_buttons_rumble_and_turbo()
+    {
+        manager.Apply(new Settings { RumbleStrength = 100 }.With(PadKey.For(21), p => (p with { RumbleStrength = 0, Turbo = false }).WithButton(PadButton.Cross, XboxButton.B)), false);
+        PadOptions own = manager.OptionsFor(PadKey.For(21), 1), other = manager.OptionsFor(PadKey.For(22), 2);
+        Assert.Equal((0, false, 100, true), (own.RumbleStrength, own.Turbo, other.RumbleStrength, other.Turbo));
+        var cross = new PadState { Buttons = 1u << (int)PadButton.Cross };
+        Assert.Equal((XboxState.BitFor(XboxButton.B), XboxState.BitFor(XboxButton.A)), (own.Profile.Map(cross).Buttons, other.Profile.Map(cross).Buttons));
+        manager.Locked = true;
+        Assert.Equal(XboxState.BitFor(XboxButton.A), manager.OptionsFor(PadKey.For(21), 1).Profile.Map(cross).Buttons);
     }
 
     [Fact]

@@ -174,7 +174,7 @@ sealed class ServiceHost : IPipeHandler
     bool TurnOffIdlePad(OpenPad pad)
     {
         bool done = BluetoothPower.TurnOff(pad.Handle);
-        if (done) log.Info($"The controller wasn't used for {settings.BluetoothIdleMinutes} minutes, so it was turned off.");
+        if (done) log.Info($"The controller wasn't used for {settings.For(PadKey.For(pad.Address)).BluetoothIdleMinutes} minutes, so it was turned off.");
         else log.Warning("The unused controller couldn't be turned off.");
         return done;
     }
@@ -298,15 +298,14 @@ sealed class ServiceHost : IPipeHandler
     /// Nothing is shown while the PC is locked, because the user may be entering their PIN with the controller, and
     /// nothing is shown to people who aren't the one at the screen.
     /// </summary>
-    public LiveInput? GetLive(int controller, uint? clientSession)
+    public LiveInput[] GetLive(uint? clientSession)
     {
-        if (manager.Locked || clientSession != WindowsSessions.Console) return null;
-        if (!manager.TryGetLive(controller, out PadState s)) return null;
-        return new LiveInput
+        if (manager.Locked || clientSession != WindowsSessions.Console) return [];
+        return [.. manager.GetLive().Select(c => new LiveInput
         {
-            Controller = controller, Buttons = s.Buttons,
-            LeftX = s.LeftX, LeftY = s.LeftY, RightX = s.RightX, RightY = s.RightY,
-            LeftTrigger = s.LeftTrigger, RightTrigger = s.RightTrigger,
-        };
+            Controller = c.Id, Buttons = c.State.Buttons,
+            LeftX = c.State.LeftX, LeftY = c.State.LeftY, RightX = c.State.RightX, RightY = c.State.RightY,
+            LeftTrigger = c.State.LeftTrigger, RightTrigger = c.State.RightTrigger,
+        })];
     }
 }

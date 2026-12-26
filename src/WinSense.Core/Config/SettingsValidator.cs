@@ -9,47 +9,56 @@ namespace WinSense.Core.Config;
 /// </summary>
 public static class SettingsValidator
 {
-    public const int MaxDeadZone = 50, MinFullPress = 10, MaxIdleMinutes = 24 * 60, MaxGames = 50, MaxGameLength = 100, MaxOwnTunings = 50;
-
-    static readonly Settings Default = new();
+    public const int MaxDeadZone = 50, MinFullPress = 10, MaxIdleMinutes = 24 * 60, MaxGames = 50, MaxGameLength = 100;
 
     public static Settings Clean(Settings s, List<string> problems)
     {
-        s = s.WithTuning(null, CleanTuning(s.TuningFor(null), problems));
-        return s with
+        Settings clean = (Settings)CleanPad(s, problems);
+        return clean with
         {
             Version = Settings.CurrentVersion,
-            Controllers = CleanControllers(s.Controllers, problems),
-            RumbleStrength = Range(s.RumbleStrength, 0, 100, Default.RumbleStrength, "rumble strength", problems),
-            BluetoothIdleMinutes = Range(s.BluetoothIdleMinutes, 0, MaxIdleMinutes, Default.BluetoothIdleMinutes, "Bluetooth idle time", problems),
-            LightBar = CleanLightBar(s.LightBar, problems),
-            Buttons = CleanButtons(s.Buttons, problems),
+            Controllers = CleanControllers(s, clean, problems),
             WarnGames = CleanGames(s.WarnGames, problems),
         };
     }
 
-    static PadTuning CleanTuning(PadTuning t, List<string> problems) => new()
+    // Stays what it is, so this also works for the controller settings inside Settings.
+    static PadSettings CleanPad(PadSettings p, List<string> problems) => p with
     {
-        LeftStickDeadZone = Range(t.LeftStickDeadZone, 0, MaxDeadZone, 0, "left stick dead zone", problems),
-        RightStickDeadZone = Range(t.RightStickDeadZone, 0, MaxDeadZone, 0, "right stick dead zone", problems),
-        LeftTriggerDeadZone = Range(t.LeftTriggerDeadZone, 0, MaxDeadZone, 0, "left trigger dead zone", problems),
-        RightTriggerDeadZone = Range(t.RightTriggerDeadZone, 0, MaxDeadZone, 0, "right trigger dead zone", problems),
-        TriggerFullPress = Range(t.TriggerFullPress, MinFullPress, 100, 100, "full trigger press", problems),
+        LeftStickDeadZone = Range(p.LeftStickDeadZone, 0, MaxDeadZone, 0, "left stick dead zone", problems),
+        RightStickDeadZone = Range(p.RightStickDeadZone, 0, MaxDeadZone, 0, "right stick dead zone", problems),
+        LeftTriggerDeadZone = Range(p.LeftTriggerDeadZone, 0, MaxDeadZone, 0, "left trigger dead zone", problems),
+        RightTriggerDeadZone = Range(p.RightTriggerDeadZone, 0, MaxDeadZone, 0, "right trigger dead zone", problems),
+        TriggerFullPress = Range(p.TriggerFullPress, MinFullPress, 100, 100, "full trigger press", problems),
+        RumbleStrength = Range(p.RumbleStrength, 0, 100, 100, "rumble strength", problems),
+        BluetoothIdleMinutes = Range(p.BluetoothIdleMinutes, 0, MaxIdleMinutes, 0, "Bluetooth idle time", problems),
+        LightBar = CleanLightBar(p.LightBar, problems),
+        Buttons = CleanButtons(p.Buttons, problems),
     };
 
-    static Dictionary<string, PadTuning> CleanControllers(Dictionary<string, PadTuning>? controllers, List<string> problems)
+    static Dictionary<string, PadSettings> CleanControllers(Settings s, Settings shared, List<string> problems)
     {
-        var result = new Dictionary<string, PadTuning>();
-        if (controllers is null)
+        var result = new Dictionary<string, PadSettings>();
+        if (s.Controllers is null)
         {
             problems.Add("The list of controllers was empty.");
             return result;
         }
-        if (controllers.Count > MaxOwnTunings) problems.Add($"More than {MaxOwnTunings} controllers had their own settings.");
-        foreach (var (key, tuning) in controllers.Take(MaxOwnTunings))
+        if (s.Controllers.Count > Settings.MaxControllers) problems.Add($"More than {Settings.MaxControllers} controllers had their own settings.");
+        foreach (var (key, own) in s.Controllers.Take(Settings.MaxControllers))
         {
-            if (tuning is null || !PadKey.IsValid(key)) problems.Add("The settings of one controller weren't valid.");
-            else result[key] = CleanTuning(tuning, problems);
+            if (own is null || !PadKey.IsValid(key))
+            {
+                problems.Add("The settings of one controller weren't valid.");
+                continue;
+            }
+            // Version 1 only kept these five for each controller. The rest was the same for all of them.
+            PadSettings all = s.Version > 1 ? own : shared.Plain() with
+            {
+                LeftStickDeadZone = own.LeftStickDeadZone, RightStickDeadZone = own.RightStickDeadZone,
+                LeftTriggerDeadZone = own.LeftTriggerDeadZone, RightTriggerDeadZone = own.RightTriggerDeadZone, TriggerFullPress = own.TriggerFullPress,
+            };
+            result[key] = CleanPad(all, problems);
         }
         return result;
     }
@@ -74,7 +83,7 @@ public static class SettingsValidator
     // Always returns an entry for every button. Buttons that aren't listed keep their standard meaning.
     static Dictionary<PadButton, XboxButton> CleanButtons(Dictionary<PadButton, XboxButton>? buttons, List<string> problems)
     {
-        var result = Settings.StandardButtons();
+        var result = PadSettings.StandardButtons();
         if (buttons is null)
         {
             problems.Add("The button layout was empty.");

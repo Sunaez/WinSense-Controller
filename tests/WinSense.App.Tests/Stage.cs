@@ -17,12 +17,12 @@ namespace WinSense.App.Tests;
 /// <summary>Answers like the service would, from memory.</summary>
 sealed class FakeService : IServiceClient
 {
-    public StatusReport? Status = new() { State = ServiceState.Working, StartsWithWindows = true, Version = "0.5.0", Controllers = [Pad(1)] };
-    public Settings Settings = new() { Buttons = Settings.StandardButtons() };
+    public StatusReport? Status = new() { State = ServiceState.Working, StartsWithWindows = true, Version = "0.6.0", Controllers = [Pad(1)] };
+    public Settings Settings = new();
     public string? Refuse;
     public readonly List<Request> Asked = [];
 
-    public event Action<LiveInput>? Input;
+    public event Action<LiveInput[]>? Input;
 
     public static ControllerStatus Pad(int id, ConnectionType how = ConnectionType.Bluetooth) => new()
     {
@@ -46,7 +46,7 @@ sealed class FakeService : IServiceClient
         return Task.FromResult(new Response { Type = ResponseType.Ok, Status = Status, Settings = Settings });
     }
 
-    public void Send(LiveInput input) => Input?.Invoke(input);
+    public void Send(params LiveInput[] input) => Input?.Invoke(input);
 }
 
 /// <summary>Runs a test on the one thread that owns the windows, and closes the window afterwards.</summary>
@@ -132,7 +132,7 @@ static class Stage
     {
         string folder = Directory.CreateTempSubdirectory("winsense-app").FullName;
         using var log = new RollingLog(folder);
-        log.Info("Service 0.5.0 started. Waiting for a controller.");
+        log.Info("Service 0.6.0 started. Waiting for a controller.");
         log.Info("DualSense connected by Bluetooth. Rumble works.");
         log.Info("The PC is locked, so the standard button layout is used.");
         log.Info("The PC is unlocked, so your own settings are used.");
