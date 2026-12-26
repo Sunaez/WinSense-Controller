@@ -56,7 +56,14 @@ sealed class GamepadView : FrameworkElement
         Pill(PadButton.R1, 212, 32, 46, 9, 4);
         dc.DrawGeometry(panel, outline, Body);
 
-        Pill(PadButton.Touchpad, 121, 56, 78, 38, 5);
+        var touchpad = new Rect(121, 56, 78, 38);
+        dc.DrawRoundedRectangle(panel, outline, touchpad, 5, 5);
+        dc.PushClip(new RectangleGeometry(touchpad, 5, 5));
+        if (Pressed(PadButton.TouchpadLeft) || Pressed(PadButton.Touchpad)) dc.DrawRectangle(lit, null, new Rect(121, 56, 39, 38));
+        if (Pressed(PadButton.TouchpadRight)) dc.DrawRectangle(lit, null, new Rect(160, 56, 39, 38));
+        dc.Pop();
+        dc.DrawRoundedRectangle(null, outline, touchpad, 5, 5);
+        if (model != PadModel.DualShock4) dc.DrawLine(outline, new Point(160, 56), new Point(160, 94));
         Pill(PadButton.Create, 107, 58, 6, 13, 3);
         Pill(PadButton.Options, 207, 58, 6, 13, 3);
 

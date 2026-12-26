@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using WinSense.Core.Config;
 using WinSense.Core.Input;
+using WinSense.Core.Ipc;
 using WinSense.Core.Output;
 
 namespace WinSense.App.Pages;
@@ -36,20 +37,28 @@ sealed class SettingsPage : UserControl, IPage
         Check("Always use the standard button layout at the lock screen", s => s.StandardLayoutWhenLocked, (s, v) => s with { StandardLayoutWhenLocked = v });
         Note("Stops a changed button from locking you out. It also ignores the stick and trigger settings there.");
 
-        Section("Sticks and triggers");
-        Percent("Left stick dead zone", s => s.LeftStickDeadZone, (s, v) => s with { LeftStickDeadZone = v }, SettingsValidator.MaxDeadZone);
-        Percent("Right stick dead zone", s => s.RightStickDeadZone, (s, v) => s with { RightStickDeadZone = v }, SettingsValidator.MaxDeadZone);
-        Percent("Left trigger dead zone", s => s.LeftTriggerDeadZone, (s, v) => s with { LeftTriggerDeadZone = v }, SettingsValidator.MaxDeadZone);
-        Percent("Right trigger dead zone", s => s.RightTriggerDeadZone, (s, v) => s with { RightTriggerDeadZone = v }, SettingsValidator.MaxDeadZone);
+        Section("Dead zones and triggers");
+        WhichController();
+        Tuning("Left stick dead zone", t => t.LeftStickDeadZone, (t, v) => t with { LeftStickDeadZone = v });
+        Tuning("Right stick dead zone", t => t.RightStickDeadZone, (t, v) => t with { RightStickDeadZone = v });
+        Tuning("Left trigger dead zone", t => t.LeftTriggerDeadZone, (t, v) => t with { LeftTriggerDeadZone = v });
+        Tuning("Right trigger dead zone", t => t.RightTriggerDeadZone, (t, v) => t with { RightTriggerDeadZone = v });
+        Tuning("Triggers count as fully pressed at", t => t.TriggerFullPress, (t, v) => t with { TriggerFullPress = v }, 100, SettingsValidator.MinFullPress);
 
-        Percent("Triggers count as fully pressed at", s => s.TriggerFullPress, (s, v) => s with { TriggerFullPress = v }, 100, SettingsValidator.MinFullPress);
+        Section("Turbo");
+        Check("Choose turbo by holding PS and pulling L2 or R2", s => s.Turbo, (s, v) => s with { Turbo = v });
+        Note("Each pull steps that trigger through 8, 12 and 20 presses a second, then off. The light bar flashes green once for 8, orange twice for 12 and purple three times for 20, and again while you use it. Off is one long white flash.");
+        Note("With this on, the PS button acts when you let go of it. Turbo never works at the lock screen, and ends when the PC is locked or the controller disconnects.");
+
+        Section("All controllers");
         Check("Invert left stick up and down", s => s.InvertLeftStick, (s, v) => s with { InvertLeftStick = v });
         Check("Invert right stick up and down", s => s.InvertRightStick, (s, v) => s with { InvertRightStick = v });
         Check("Swap the left and right sticks", s => s.SwapSticks, (s, v) => s with { SwapSticks = v });
 
-        Section("Controller");
         Percent("Rumble strength", s => s.RumbleStrength, (s, v) => s with { RumbleStrength = v }, 100);
-        Target("Touchpad click", PadButton.Touchpad);
+        Target("Touchpad left press", PadButton.TouchpadLeft);
+        Target("Touchpad right press", PadButton.TouchpadRight);
+        Note("On a DualShock 4 every press counts as left.");
         Target("Mic button", PadButton.Mic);
         LightBarRows();
         Check("With two or more controllers, show each one's number on its lights", s => s.ShowNumbers, (s, v) => s with { ShowNumbers = v });
@@ -58,10 +67,10 @@ sealed class SettingsPage : UserControl, IPage
             s => [.. IdleTimes.Append(s.BluetoothIdleMinutes).Distinct().Order().Select(m => new Choice<int>(m == 0 ? "Never" : m == 60 ? "After 1 hour" : $"After {m} minutes", m))]);
 
         Section("Battery in other apps");
-        Check("Tell Windows the battery level of Bluetooth controllers", s => s.ReportBattery, (s, v) => s with { ReportBattery = v });
-        Note("Battery apps that read it from Windows can then show it. The level changes in steps of 10%.");
+        Check("Tell Windows the battery level of the controllers", s => s.ReportBattery, (s, v) => s with { ReportBattery = v });
+        Note("Battery apps that read it from Windows, such as BatteryHub, can then show it. The level changes in steps of 10%.");
         Check("Share controllers with other apps", s => s.ShareController, (s, v) => s with { ShareController = v });
-        Note("Try this if a battery app still doesn't show your controller, or for one on a cable. Games may then see two controllers, unless HidHide hides the real one from them.");
+        Note("Try this if a battery app still doesn't show a controller, which is most likely for one on a cable. Games may then see two controllers, unless HidHide hides the real one from them.");
 
         Section("Tray icon and notifications");
         Check("Open the tray icon when I sign in", s => s.OpenTrayAtSignIn, (s, v) => s with { OpenTrayAtSignIn = v });
@@ -180,7 +189,72 @@ sealed class SettingsPage : UserControl, IPage
     }
 
     void Target(string label, PadButton button) =>
-        List(label, s => s.Buttons[button], (s, v) => s with { Buttons = new(s.Buttons) { [button] = v } }, _ => ControllerPage.Targets);
+        List(label, s => s.Buttons[button], (s, v) => ControllerPage.WithTarget(s, button, v), _ => ControllerPage.Targets);
+
+    // --- Settings of one controller ---
+
+    readonly ComboBox padBox = new ComboBox { VerticalAlignment = VerticalAlignment.Center }.Named("Controller these settings are for");
+    readonly TextBlock padNote = Ui.Text("", "Soft");
+    Button? padReset;
+    string? padKey; // null for every controller without its own
+    bool padChosen; // by the user, so it isn't changed for them
+
+    void Tuning(string label, Func<PadTuning, int> get, Func<PadTuning, int, PadTuning> set, int max = SettingsValidator.MaxDeadZone, int min = 0) =>
+        Percent(label, s => get(s.TuningFor(padKey)), (s, v) => s.WithTuning(padKey, set(s.TuningFor(padKey), v)), max, min);
+
+    void WhichController()
+    {
+        Line("These are for", padBox);
+        padReset = Ui.Button("Use the shared ones again", () =>
+        {
+            if (padKey is not { } key) return;
+            model.Edit(s => s.WithoutTuning(key));
+            Fill();
+        });
+        padReset.HorizontalAlignment = HorizontalAlignment.Left;
+        form.Children.Add(padNote.Margin(0, 2, 0, 6));
+        form.Children.Add(padReset.Margin(0, 2, 0, 10));
+        padBox.SelectionChanged += (_, _) =>
+        {
+            if (filling || padBox.SelectedItem is not Choice<string> c) return;
+            padChosen = true;
+            padKey = c.Value.Length == 0 ? null : c.Value;
+            Fill();
+        };
+        fillers.Add(_ => ShowControllers());
+        model.SettingsEdited += DescribeTuning;
+        model.StatusChanged += () =>
+        {
+            string? before = padKey;
+            ShowControllers();
+            if (padKey != before) Fill();
+        };
+    }
+
+    void ShowControllers()
+    {
+        ControllerStatus[] all = model.Status?.Controllers ?? [];
+        var choices = all.Where(c => c.Key is not null).Select(c => new Choice<string>($"{StatusText.Name(c, all.Length)}, {StatusText.Connection(c)}", c.Key!))
+            .Append(new("Every other controller", "")).ToArray();
+        if (padKey is not null && choices.All(c => c.Value != padKey)) (padKey, padChosen) = (null, false); // it was disconnected
+        if (!padChosen) padKey = choices[0].Value is { Length: > 0 } first ? first : null;
+        bool before = filling;
+        filling = true;
+        if (padBox.ItemsSource is not Choice<string>[] old || !old.SequenceEqual(choices)) padBox.ItemsSource = choices;
+        if ((padBox.SelectedItem as Choice<string>)?.Value != (padKey ?? "")) padBox.SelectedItem = choices.First(c => c.Value == (padKey ?? ""));
+        filling = before;
+        DescribeTuning();
+    }
+
+    void DescribeTuning()
+    {
+        bool own = model.Settings?.HasOwnTuning(padKey) ?? false;
+        padNote.Text = own ? "Only for this controller, by cable and by Bluetooth."
+            : padKey is not null ? "The same as every other controller so far. A change here is only for this one."
+            : (model.Status?.Controllers ?? []).Any(c => c.Key is null) ? "For controllers without their own settings. That includes one that is connected but can't be told apart from others."
+            : "For controllers without their own settings. Connect a controller to give it its own.";
+        padReset!.Visibility = own ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     // --- Light bar ---
 

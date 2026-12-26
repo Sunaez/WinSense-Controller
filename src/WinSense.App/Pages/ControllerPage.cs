@@ -15,7 +15,7 @@ sealed class ControllerPage : UserControl, IPage
         (PadButton.L1, "L1"), (PadButton.R1, "R1"), (PadButton.L3, "L3"), (PadButton.R3, "R3"),
         (PadButton.DpadUp, "D-pad up"), (PadButton.DpadDown, "D-pad down"), (PadButton.DpadLeft, "D-pad left"), (PadButton.DpadRight, "D-pad right"),
         (PadButton.Create, "Create / Share"), (PadButton.Options, "Options"), (PadButton.PS, "PS button"),
-        (PadButton.Touchpad, "Touchpad click"), (PadButton.Mic, "Mic button"),
+        (PadButton.TouchpadLeft, "Touchpad left"), (PadButton.TouchpadRight, "Touchpad right"), (PadButton.Mic, "Mic button"),
     ];
 
     internal static readonly Choice<XboxButton>[] Targets =
@@ -92,6 +92,14 @@ sealed class ControllerPage : UserControl, IPage
         Update();
     }
 
+    /// <summary>A press without a known side does what the left side does.</summary>
+    internal static Settings WithTarget(Settings s, PadButton button, XboxButton target)
+    {
+        var buttons = new Dictionary<PadButton, XboxButton>(s.Buttons) { [button] = target };
+        if (button == PadButton.TouchpadLeft) buttons[PadButton.Touchpad] = target;
+        return s with { Buttons = buttons };
+    }
+
     Border MakeRow(PadButton button, string name)
     {
         TextBlock text = Ui.Text(name);
@@ -101,7 +109,7 @@ sealed class ControllerPage : UserControl, IPage
         {
             if (filling || box.SelectedItem is not Choice<XboxButton> choice) return;
             saved.Text = "";
-            model.Edit(s => s with { Buttons = new(s.Buttons) { [button] = choice.Value } });
+            model.Edit(s => WithTarget(s, button, choice.Value));
             Emphasise();
         };
         DockPanel.SetDock(box, Dock.Right);
@@ -183,7 +191,9 @@ sealed class ControllerPage : UserControl, IPage
     {
         if (input is { Controller: 0 }) input = null;
         pad.Input = input;
-        uint now = input?.Buttons ?? 0, changed = now ^ pressed;
+        uint now = input?.Buttons ?? 0;
+        if ((now & 1u << (int)PadButton.Touchpad) != 0) now |= 1u << (int)PadButton.TouchpadLeft;
+        uint changed = now ^ pressed;
         pressed = now;
         if (changed == 0) return;
         bool choosing = rows.Values.Any(r => r.Box.IsDropDownOpen);

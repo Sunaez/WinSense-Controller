@@ -19,11 +19,11 @@ public sealed class ManagerTests : IDisposable
 
     public ManagerTests()
     {
-        batteries = new BatteryReporter((address, percent) =>
+        batteries = new BatteryReporter((place, percent) =>
         {
             lock (shown)
-                if (percent is { } p) shown[address] = p;
-                else shown.Remove(address);
+                if (percent is { } p) shown[place.Address] = p;
+                else shown.Remove(place.Address);
             return true;
         }, log);
         manager = new ControllerManager(new SessionServices(source, bus, log, _ => false), _ => blocker, new Settings(), offUntilRestart: false) { Locked = false, Batteries = batteries };
@@ -317,7 +317,7 @@ public sealed class ManagerTests : IDisposable
     }
 
     [Fact]
-    public void Batteries_of_bluetooth_controllers_are_passed_on_and_removed_again()
+    public void Batteries_of_all_controllers_are_passed_on_and_removed_again()
     {
         FakePad sense = source.Add(bluetooth: true, address: 11), four = source.Add(bluetooth: true, address: 12, model: PadModel.DualShock4);
         FakePad cable = source.Add(address: 13);
@@ -331,7 +331,7 @@ public sealed class ManagerTests : IDisposable
         WaitForShown(12, 100);
         sense.Send(Reports.Make(Kind.Bluetooth, battery: 0x06));
         WaitForShown(11, 65);
-        Assert.Null(Shown(13));
+        WaitForShown(13, 75);
 
         source.Remove(sense);
         WaitForShown(11, null);
@@ -356,5 +356,48 @@ public sealed class ManagerTests : IDisposable
         Assert.True(first.Unplugged);
         bus.Next();
         Assert.True(SpinWait.SpinUntil(() => manager.GetStatus().Controllers is [{ Shared: true }], 3000));
+    }
+
+    [Fact]
+    public void Each_controller_follows_its_own_dead_zones_from_the_first_report()
+    {
+        var settings = new Settings { Controllers = new() { [PadKey.For(21)!] = new PadTuning { LeftStickDeadZone = 50 } } };
+        manager.Apply(settings, false);
+        FakePad own = source.Add(address: 21);
+        manager.Wake();
+        FakeXbox ownXbox = bus.Next();
+        own.Send(Reports.Make(Kind.Usb, lx: 150));
+        Assert.Equal(0, ownXbox.Next().LeftX);
+        FakePad other = source.Add(address: 22);
+        manager.Wake();
+        FakeXbox otherXbox = bus.Next();
+        other.Send(Reports.Make(Kind.Usb, lx: 150));
+        Assert.Equal(150 * 257 - 32768, otherXbox.Next().LeftX);
+        WaitForCount(2);
+        Assert.Equal([PadKey.For(21), PadKey.For(22)], manager.GetStatus().Controllers.Select(c => c.Key));
+
+        manager.Apply(settings.WithTuning(PadKey.For(22), new PadTuning { LeftStickDeadZone = 50 }).WithoutTuning(PadKey.For(21)!), false);
+        Assert.Equal(150 * 257 - 32768, ownXbox.Next().LeftX);
+        Assert.Equal(0, otherXbox.Next().LeftX);
+    }
+
+    [Fact]
+    public void Turbo_never_works_while_locked()
+    {
+        FakePad pad = Connect();
+        FakeXbox xbox = bus.Next();
+        manager.Locked = true;
+        pad.Send(Reports.Make(Kind.Usb));
+        xbox.Next();
+        pad.Send(Reports.Make(Kind.Usb, c: 0x01));
+        Assert.Equal(0x0400, xbox.Next().Buttons); // PS at once
+        pad.Send(Reports.Make(Kind.Usb, c: 0x01, r2: 255));
+        Assert.Equal((0x0400, 255), xbox.Next() is var s ? (s.Buttons, s.RightTrigger) : default);
+        pad.Send(Reports.Make(Kind.Usb));
+        xbox.Next();
+        pad.Send(Reports.Make(Kind.Usb, r2: 255));
+        Assert.Equal(255, xbox.Next().RightTrigger);
+        Assert.True(xbox.NothingMore(300));
+        Assert.Null(pad.NextWritten(50)); // and no flashing
     }
 }

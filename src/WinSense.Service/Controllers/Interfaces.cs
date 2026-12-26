@@ -46,6 +46,10 @@ sealed record OpenPad(SafeFileHandle Handle, bool Bluetooth, int InputLength, in
     public PadModel Model { get; init; }
     /// <summary>The same over USB and Bluetooth, and 0 if it isn't known. Never log this: it identifies the controller.</summary>
     public ulong Address { get; init; }
+    /// <summary>What it is plugged into Windows as, when on a cable. Never log this either.</summary>
+    public string? UsbDevice { get; init; }
+    /// <summary>For Bluetooth: asks again for the reports that have everything in them. May take a moment.</summary>
+    public Action? AskForFullReports { get; init; }
     /// <summary>Other programs can use it too, so games may see two controllers.</summary>
     public bool Shared { get; init; }
     /// <summary>Input only, so no rumble or light bar.</summary>

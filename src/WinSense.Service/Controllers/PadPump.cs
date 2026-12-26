@@ -11,6 +11,9 @@ sealed record PadOptions(InputProfile Profile, int RumbleStrength, LightBar Ligh
     /// <summary>The controller number to show on the lights. 0 leaves them unchanged.</summary>
     public int Number { get; init; }
 
+    /// <summary>Whether PS and a trigger choose a turbo speed. False also ends any turbo in use.</summary>
+    public bool Turbo { get; init; }
+
     public static readonly PadOptions Default = new(InputProfile.Standard, 100, new LightBar(), 0);
 }
 
@@ -29,7 +32,8 @@ enum PumpEnd
 sealed class PadPump : IDisposable
 {
     const int WriteTimeoutMs = 500, WriteAttempts = 3, SubmitAttempts = 100;
-    const int TestRumbleMs = 600;
+    const int TestRumbleMs = 600, BusyMs = 10;
+    const int BasicRetryMs = 3000, BasicRetries = 5;
     const byte TestRumbleLevel = 180;
 
     enum Sending { Nothing, Rumble, LightBarRelease, LightBarColour, Number }
@@ -63,6 +67,21 @@ sealed class PadPump : IDisposable
     bool rumbleDue, releaseDue, colourDue, numberDue, rumbling;
     LightBar light = new();
     int number;
+    readonly Turbo turbo = new();
+    Turbo.Light turboLight;
+    LightBar colour = new(); // what the controller was last told to show
+    int basicRetries;
+    long nextBasicRetry;
+
+    // The controller can't be asked for its own colour, so blue, which is what it normally shows, stands in for it.
+    static readonly LightBar Usual = new() { Change = true, Blue = 64 };
+    // Indexed by Turbo.Light. Different in brightness as well as colour, and no strong red.
+    static readonly LightBar[] TurboColours =
+    [
+        Usual, new() { Change = true, Blue = 0 }, new() { Change = true, Green = 160, Blue = 0 },
+        new() { Change = true, Red = 200, Green = 110, Blue = 0 }, new() { Change = true, Red = 110, Blue = 200 },
+        new() { Change = true, Red = 130, Green = 130, Blue = 130 },
+    ];
 
     // A DualShock 4 has no number lights, so it gets the colours a PS4 uses for players 1 to 4, not too bright.
     static readonly LightBar[] NumberColours =
@@ -172,6 +191,8 @@ sealed class PadPump : IDisposable
                 testUntil = 0;
                 rumbleDue = true;
             }
+            if (which == WaitHandle.WaitTimeout && turbo.Busy && haveInput) Submit();
+            UpdateTurboLight();
             SendNext(now);
             if (now >= nextIdleCheck) CheckIdle(now);
         }
@@ -180,8 +201,9 @@ sealed class PadPump : IDisposable
     // How long the thread may sleep if nothing happens.
     int NextTimeout(long now)
     {
-        long next = long.MaxValue;
-        if (write.Pending) next = writeDeadline;
+        // Reports normally arrive far more often than this. It only matters if the controller goes quiet.
+        long next = turbo.Busy ? now + BusyMs : long.MaxValue;
+        if (write.Pending) next = Math.Min(next, writeDeadline);
         if (testUntil != 0) next = Math.Min(next, testUntil);
         if (pad.Bluetooth && options.IdleMinutes > 0) next = Math.Min(next, nextIdleCheck);
         return next == long.MaxValue ? Timeout.Infinite : (int)Math.Clamp(next - now, 0, 60_000);
@@ -195,9 +217,11 @@ sealed class PadPump : IDisposable
         if (!read.Read()) return false;
 
         if (!ReportParser.TryParse(report.AsSpan(0, count), pad.Model, pad.Bluetooth, out PadState state, out Battery level)) return true;
+        state.KeepTouchpadSide(raw);
         raw = state;
         haveInput = true;
         Submit();
+        if (pad.Bluetooth && report[0] == 0x01) AskForFullReports(now);
 
         idle.Update(state, now);
         Volatile.Write(ref battery, (int)level.State << 8 | level.Percent);
@@ -209,7 +233,21 @@ sealed class PadPump : IDisposable
 
     void Submit()
     {
-        XboxState now = options.Profile.Map(raw);
+        PadOptions use = options;
+        XboxState now;
+        if (use.Turbo)
+        {
+            long time = Steady;
+            PadState state = raw;
+            turbo.Before(ref state, time);
+            now = use.Profile.Map(state);
+            turbo.After(ref now, time);
+        }
+        else
+        {
+            turbo.Reset();
+            now = use.Profile.Map(raw);
+        }
         if (sent && now == last) return;
         if (xbox.Submit(now))
         {
@@ -222,6 +260,36 @@ sealed class PadPump : IDisposable
         sent = false;
         if (++submitFailures > SubmitAttempts) throw new InvalidOperationException("The virtual controller stopped responding.");
         stop.WaitOne(20);
+    }
+
+    // Finer than Environment.TickCount64, which moves in steps of about 16 ms and is too coarse for 20 presses a second.
+    static long Steady => System.Diagnostics.Stopwatch.GetTimestamp() / (System.Diagnostics.Stopwatch.Frequency / 1000);
+
+    // The basic report has no battery level and only comes when the first request for full ones got lost.
+    // Asking can take a moment over Bluetooth, so it happens in the background.
+    void AskForFullReports(long now)
+    {
+        if (pad.AskForFullReports is not { } ask || basicRetries >= BasicRetries || now < nextBasicRetry) return;
+        nextBasicRetry = now + BasicRetryMs;
+        if (basicRetries++ == 0) nextBasicRetry = now + 1000; // the first full reports may already be on their way
+        else ThreadPool.UnsafeQueueUserWorkItem(_ => { try { ask(); } catch (ObjectDisposedException) { } }, null);
+    }
+
+    void UpdateTurboLight()
+    {
+        Turbo.Light now = turbo.LightAt(Steady);
+        if (now == turboLight) return;
+        turboLight = now;
+        if (!pad.ReadOnly) SetColour();
+    }
+
+    // The turbo flashes come first, then the colour that was asked for. Without either, the controller's usual one.
+    void SetColour()
+    {
+        LightBar next = turboLight != Turbo.Light.Normal ? TurboColours[(int)turboLight] : light.Change ? light : Usual;
+        releaseDue |= !colour.Change && pad.Model != PadModel.DualShock4;
+        colour = next;
+        colourDue = true;
     }
 
     void OnCommand(long now)
@@ -250,12 +318,8 @@ sealed class PadPump : IDisposable
         LightBar wanted = ds4 && number != 0 && !now.LightBar.Change ? NumberColours[(number - 1) & 3] : now.LightBar;
         if (!first && wanted == light) return;
         // Once "leave unchanged" is chosen, the controller sets its own colour again the next time it connects.
-        if (wanted.Change)
-        {
-            releaseDue |= !light.Change && !ds4;
-            colourDue = true;
-        }
         light = wanted;
+        if (wanted.Change) SetColour();
     }
 
     // One report at a time. The latest rumble always wins, so a stop can't get stuck behind older values.
@@ -283,8 +347,8 @@ sealed class PadPump : IDisposable
         {
             colourDue = false;
             sending = Sending.LightBarColour;
-            OutputReport.WriteLightBar(buffer, pad.Model, pad.Bluetooth, ref sequence, OutputReport.Scale(light.Red, light.Brightness),
-                OutputReport.Scale(light.Green, light.Brightness), OutputReport.Scale(light.Blue, light.Brightness));
+            OutputReport.WriteLightBar(buffer, pad.Model, pad.Bluetooth, ref sequence, OutputReport.Scale(colour.Red, colour.Brightness),
+                OutputReport.Scale(colour.Green, colour.Brightness), OutputReport.Scale(colour.Blue, colour.Brightness));
         }
         else if (numberDue)
         {

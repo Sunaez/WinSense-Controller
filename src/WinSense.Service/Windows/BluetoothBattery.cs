@@ -1,10 +1,11 @@
 using System.Runtime.InteropServices;
+using WinSense.Service.Controllers;
 
 namespace WinSense.Service.Windows;
 
 /// <summary>
-/// Sets the battery level that Windows keeps for a paired Bluetooth device. Windows fills this in for devices that report
-/// their battery in a standard way, which PlayStation controllers don't, and battery apps read it from here.
+/// Sets the battery level that Windows keeps for a device. Windows fills this in for Bluetooth devices that report their
+/// battery in a standard way, which PlayStation controllers don't, and battery apps read it from here.
 /// </summary>
 static unsafe partial class BluetoothBattery
 {
@@ -29,8 +30,18 @@ static unsafe partial class BluetoothBattery
     static PropertyKey Level = new() { Set = new Guid("104EA319-6EE2-4701-BD47-8DDBF425BBE5"), Id = 2 };
 
     /// <param name="percent">Null removes the level again.</param>
-    /// <returns>False if Windows doesn't know the device or refused the change.</returns>
-    public static bool Write(ulong address, int? percent) => WithDevice(address, (nint set, ref DeviceInfo info) =>
+    /// <returns>False if Windows knows neither device or refused the change.</returns>
+    public static bool Write(BatteryPlace place, int? percent)
+    {
+        bool done = place.Address != 0 && Write("BTHENUM", Paired(place.Address), percent);
+        if (place.UsbDevice is { } usb) done |= Write("USB", usb, percent);
+        return done;
+    }
+
+    // Followed by one more part that is different on every PC.
+    static string Paired(ulong address) => $@"BTHENUM\DEV_{address:X12}\";
+
+    static bool Write(string kind, string device, int? percent) => WithDevice(kind, device, (nint set, ref DeviceInfo info) =>
     {
         byte value = (byte)Math.Clamp(percent ?? 0, 0, 100);
         return percent is null
@@ -38,10 +49,12 @@ static unsafe partial class BluetoothBattery
             : SetupDiSetDeviceProperty(set, ref info, ref Level, TypeByte, &value, 1, 0);
     });
 
-    internal static int? Read(ulong address)
+    internal static int? Read(ulong address) => Read("BTHENUM", Paired(address));
+
+    internal static int? Read(string kind, string device)
     {
         int? level = null;
-        WithDevice(address, (nint set, ref DeviceInfo info) =>
+        WithDevice(kind, device, (nint set, ref DeviceInfo info) =>
         {
             byte value;
             if (!SetupDiGetDeviceProperty(set, ref info, ref Level, out int type, &value, 1, out _, 0) || type != TypeByte) return false;
@@ -54,11 +67,10 @@ static unsafe partial class BluetoothBattery
     delegate bool Use(nint set, ref DeviceInfo info);
 
     /// <summary>Finds the entry Windows has for the device as a whole, rather than for one of its functions.</summary>
-    static bool WithDevice(ulong address, Use use)
+    static bool WithDevice(string kind, string wanted, Use use)
     {
         const int allClasses = 0x04, longestId = 200;
-        string wanted = $@"BTHENUM\DEV_{address:X12}\";
-        nint set = SetupDiGetClassDevs(0, "BTHENUM", 0, allClasses);
+        nint set = SetupDiGetClassDevs(0, kind, 0, allClasses);
         if (set == -1) return false;
         try
         {

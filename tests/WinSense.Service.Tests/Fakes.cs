@@ -54,6 +54,8 @@ sealed partial class FakePad : IDisposable
     }
 
     public ulong Address { get; init; }
+    public string? UsbDevice { get; init; }
+    public int Asked;
 
     public ManualResetEventSlim ClosedByService { get; } = new();
 
@@ -73,7 +75,7 @@ sealed partial class FakePad : IDisposable
         if (handle.IsInvalid) throw new PadBlockedException("Windows would not open the DualSense.", accessDenied: false);
         uint messages = 2;
         SetNamedPipeHandleState(handle, ref messages, 0, 0);
-        return new OpenPad(handle, bluetooth, bluetooth ? 78 : 64, outputLength) { Model = model, Address = Address, Shared = share };
+        return new OpenPad(handle, bluetooth, bluetooth ? 78 : 64, outputLength) { Model = model, Address = Address, UsbDevice = UsbDevice, Shared = share, AskForFullReports = () => Interlocked.Increment(ref Asked) };
     }
 
     [LibraryImport("kernel32.dll")]
@@ -92,6 +94,7 @@ sealed class FakeXbox : IVirtualController
     public int FailNext;
     public long AllocatedAtLastSubmit;
     public int Submits;
+    public XboxState Last;
     public bool Quiet;
     public volatile bool Unplugged;
 
@@ -107,6 +110,7 @@ sealed class FakeXbox : IVirtualController
             FailNext--;
             return false;
         }
+        Last = state;
         if (!Quiet) submitted.Add(state);
         return true;
     }
@@ -165,9 +169,9 @@ sealed class FakeSource : IPadSource
     public volatile Exception? Refuse;
     public int Opens, Scans;
 
-    public FakePad Add(bool bluetooth = false, ulong address = 0, PadModel model = PadModel.DualSense)
+    public FakePad Add(bool bluetooth = false, ulong address = 0, PadModel model = PadModel.DualSense, string? usb = null)
     {
-        var pad = new FakePad(bluetooth, model: model) { Address = address };
+        var pad = new FakePad(bluetooth, model: model) { Address = address, UsbDevice = usb };
         Pads[pad.Path] = pad;
         return pad;
     }

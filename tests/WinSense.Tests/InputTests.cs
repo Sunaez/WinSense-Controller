@@ -173,7 +173,8 @@ public class InputTests
             PadState expected = Reports.Parse(Kind.Usb, Reports.Make(Kind.Usb, lx, ly, rx, ry, l2, r2, a, b, c));
             // Above the lowest two bits of the last byte is a counter, which must never look like the mic button.
             PadState actual = Reports.Parse(kind, Reports.Make(kind, lx, ly, rx, ry, l2, r2, a, b, (byte)(c | i << 2)));
-            Assert.Equal(expected, actual);
+            Assert.Equal(InputProfile.Standard.Map(expected), InputProfile.Standard.Map(actual)); // the DualSense also knows the touchpad side
+            Assert.False(actual.IsPressed(PadButton.Mic));
         }
     }
 
@@ -212,5 +213,46 @@ public class InputTests
                     }
         Assert.False(ReportParser.TryParse(Reports.Make(Kind.Bluetooth), PadModel.DualShock4, true, out _, out _));
         Assert.False(ReportParser.TryParse(Reports.Make(Kind.Ds4Bluetooth), PadModel.DualSense, true, out _, out _));
+    }
+
+    [Theory]
+    [InlineData(100, -1, PadButton.TouchpadLeft), InlineData(959, -1, PadButton.TouchpadLeft), InlineData(960, -1, PadButton.TouchpadRight), InlineData(1919, -1, PadButton.TouchpadRight)]
+    [InlineData(-1, 1500, PadButton.TouchpadRight), InlineData(-1, -1, PadButton.Touchpad)]
+    public void The_side_of_a_touchpad_press_is_read(int first, int second, PadButton expected)
+    {
+        foreach ((Kind kind, int at) in new[] { (Kind.Usb, 33), (Kind.Bluetooth, 34) })
+        {
+            byte[] report = Touch(Reports.Make(kind, c: 0x02), at, first, second);
+            Assert.Equal(1u << (int)expected, Reports.Parse(kind, report).Buttons);
+            report = Touch(Reports.Make(kind), at, first, second);
+            Assert.Equal(0u, Reports.Parse(kind, report).Buttons); // touching isn't pressing
+        }
+        Assert.Equal(1u << (int)PadButton.Touchpad, Reports.Parse(Kind.BluetoothBasic, Reports.Make(Kind.BluetoothBasic, c: 0x02)).Buttons);
+        Assert.Equal(1u << (int)PadButton.Touchpad, Reports.Parse(Kind.Ds4Usb, Reports.Make(Kind.Ds4Usb, c: 0x02)).Buttons);
+    }
+
+    [Fact]
+    public void Sliding_during_a_touchpad_press_keeps_the_side()
+    {
+        PadState Press(PadButton b) => new() { Buttons = 1u << (int)b | 1 };
+        PadState now = Press(PadButton.TouchpadRight);
+        now.KeepTouchpadSide(Press(PadButton.TouchpadLeft));
+        Assert.Equal(Press(PadButton.TouchpadLeft).Buttons, now.Buttons);
+        now = Press(PadButton.TouchpadRight);
+        now.KeepTouchpadSide(new PadState { Buttons = 1 });
+        Assert.Equal(Press(PadButton.TouchpadRight).Buttons, now.Buttons);
+        now = new PadState { Buttons = 1 };
+        now.KeepTouchpadSide(Press(PadButton.TouchpadLeft));
+        Assert.Equal(1u, now.Buttons);
+    }
+
+    static byte[] Touch(byte[] report, int at, params int[] fingers)
+    {
+        foreach (int x in fingers)
+        {
+            (report[at], report[at + 1], report[at + 2]) = (x < 0 ? (byte)0x80 : (byte)5, (byte)x, (byte)(0xA0 | x >> 8 & 0x0F));
+            at += 4;
+        }
+        return report;
     }
 }

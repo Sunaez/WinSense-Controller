@@ -56,11 +56,11 @@ public class DeviceTests
             Assert.Null(BluetoothBattery.Read(mine));
             foreach (int percent in new[] { 75, 5, 100 })
             {
-                Assert.True(BluetoothBattery.Write(mine, percent));
+                Assert.True(BluetoothBattery.Write(new(mine, null), percent));
                 Assert.Equal(percent, BluetoothBattery.Read(mine));
             }
             Assert.Null(BluetoothBattery.Read(other));
-            Assert.True(BluetoothBattery.Write(mine, null));
+            Assert.True(BluetoothBattery.Write(new(mine, null), null));
             Assert.Null(BluetoothBattery.Read(mine));
         }
         finally { Registry.LocalMachine.DeleteSubKeyTree(@"SYSTEM\CurrentControlSet\Enum\BTHENUM", false); }
@@ -69,14 +69,32 @@ public class DeviceTests
     [Fact]
     public void A_device_windows_does_not_know_is_no_problem()
     {
-        Assert.False(BluetoothBattery.Write(0x010203040506, 50));
+        Assert.False(BluetoothBattery.Write(new(0x010203040506, @"USB\VID_054C&PID_0CE6\NONE"), 50));
         var log = new FakeLog();
         var reporter = new BatteryReporter((_, _) => throw new InvalidOperationException(), log);
         for (int i = 1; i < 5; i++)
         {
-            reporter.Update(new Dictionary<ulong, int> { [1] = i * 10 });
+            reporter.Update(new Dictionary<BatteryPlace, int> { [new(1, null)] = i * 10 });
             Assert.True(reporter.Finish(3000));
         }
         Assert.Single(log.Lines, l => l.Contains("couldn't be passed on")); // told once, not every time
+    }
+
+    [Fact]
+    public void On_a_cable_the_level_is_also_stored_with_the_usb_device()
+    {
+        const string usb = @"USB\VID_054C&PID_0CE6\5&1&0&7", tree = @"SYSTEM\CurrentControlSet\Enum\USB\VID_054C&PID_0CE6";
+        Assert.Equal(usb, HidPadSource.FindUsbDevice([@"USB\VID_054C&PID_0CE6&MI_03\6&1&0&3", usb, @"USB\VID_05E3&PID_0610\4&1", @"USB\ROOT_HUB30\5&1&0&0"]));
+        Assert.Null(HidPadSource.FindUsbDevice([@"BTHENUM\DEV_1\2"]));
+        if (!TestPc.IsWine) Assert.Skip("This makes up a device, which only Wine allows without side effects.");
+        using (RegistryKey key = Registry.LocalMachine.CreateSubKey(tree + @"\5&1&0&7")) key.SetValue("ClassGUID", "{36fc9e60-c465-11cf-8056-444553540000}");
+        try
+        {
+            Assert.True(BluetoothBattery.Write(new BatteryPlace(0x010203040506, usb), 45));
+            Assert.Equal(45, BluetoothBattery.Read("USB", usb));
+            Assert.True(BluetoothBattery.Write(new BatteryPlace(0, usb), null));
+            Assert.Null(BluetoothBattery.Read("USB", usb));
+        }
+        finally { Registry.LocalMachine.DeleteSubKeyTree(tree, false); }
     }
 }

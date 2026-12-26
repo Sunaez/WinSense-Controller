@@ -320,4 +320,57 @@ public class WindowTests
             return Task.CompletedTask;
         });
     }
+
+    [Fact]
+    public async Task Each_controller_gets_its_own_dead_zones()
+    {
+        var service = new FakeService();
+        service.Status = service.Status! with { Controllers = [FakeService.Pad(1), FakeService.Pad(2, ConnectionType.Usb)] };
+        service.Settings.LeftStickDeadZone = 4;
+        await Run(service, async w =>
+        {
+            w.Show(2);
+            await Settle(1200);
+            ComboBox which = All<ComboBox>(w).Single(c => AutomationProperties.GetName(c) == "Controller these settings are for");
+            Slider slider = All<Slider>(w).Single(s => AutomationProperties.GetName(s) == "Left stick dead zone");
+            Assert.Equal((3, 0, 4), (which.Items.Count, which.SelectedIndex, slider.Value));
+            Assert.Contains("A change here is only for this one", Words(w));
+            slider.Value = 12;
+            which.SelectedIndex = 1;
+            Assert.Equal(4, slider.Value);
+            slider.Value = 20;
+            which.SelectedIndex = 0;
+            Assert.Equal(12, slider.Value);
+            All<ScrollViewer>(w).First(s => s.ScrollableHeight > 0).ScrollToVerticalOffset(230);
+            await Settle(1500);
+            Picture(w, "settings-own");
+            Assert.Equal((4, 12, 20), (service.Settings.LeftStickDeadZone, service.Settings.TuningFor("0000000000000001").LeftStickDeadZone, service.Settings.TuningFor("0000000000000002").LeftStickDeadZone));
+
+            ButtonNamed(w, "Use the shared ones again").Press();
+            Assert.Equal(4, slider.Value);
+            service.Status = service.Status! with { Controllers = [] };
+            await Settle(1300);
+            Assert.Equal((1, 0, 4), (which.Items.Count, which.SelectedIndex, slider.Value));
+            Assert.Equal("0000000000000002", Assert.Single(service.Settings.Controllers).Key);
+        });
+    }
+
+    [Fact]
+    public async Task Both_sides_of_the_touchpad_can_be_set()
+    {
+        var service = new FakeService();
+        await Run(service, async w =>
+        {
+            w.Show(1);
+            await Settle();
+            foreach (var (side, target) in new[] { ("left", 0), ("right", 1) })
+                All<ComboBox>(w).Single(c => AutomationProperties.GetName(c) == $"What Touchpad {side} does").SelectedIndex = target;
+            await Settle(700);
+            var b = service.Settings.Buttons;
+            Assert.Equal((XboxButton.A, XboxButton.A, XboxButton.B), (b[PadButton.Touchpad], b[PadButton.TouchpadLeft], b[PadButton.TouchpadRight]));
+            service.Send(new LiveInput { Controller = 1, Buttons = 1u << (int)PadButton.TouchpadRight, LeftX = 128, LeftY = 128, RightX = 128, RightY = 128 });
+            await Settle();
+            Picture(w, "controller-touchpad");
+        });
+    }
 }

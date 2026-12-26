@@ -45,7 +45,8 @@ public class SettingsTests
             Enabled = false, LeftStickDeadZone = 1, RightStickDeadZone = 2, LeftTriggerDeadZone = 3, RightTriggerDeadZone = 4,
             RumbleStrength = 55, Buttons = buttons, LightBar = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3, Brightness = 40 },
             BluetoothIdleMinutes = 15, StandardLayoutWhenLocked = false, OpenTrayAtSignIn = false,
-            NotifyConnected = true, NotifyLowBattery = true, NotifyProblem = false, WarnGames = ["game.exe", "Other Game.exe"],
+            NotifyConnected = true, NotifyLowBattery = true, NotifyProblem = false, WarnGames = ["game.exe", "Other Game.exe"], Turbo = false,
+            Controllers = new() { ["0123456789abcdef"] = new PadTuning { LeftStickDeadZone = 5, TriggerFullPress = 50 } },
         };
         var store = new SettingsStore(folder.Path);
         store.Save(new Settings()); // saving over an existing file
@@ -55,7 +56,8 @@ public class SettingsTests
         Assert.Empty(problems);
         Assert.Equal(saved.Buttons, loaded.Buttons);
         Assert.Equal(saved.WarnGames, loaded.WarnGames);
-        Assert.Equal(saved with { Buttons = loaded.Buttons, WarnGames = loaded.WarnGames }, loaded);
+        Assert.Equal(saved.Controllers, loaded.Controllers);
+        Assert.Equal(saved with { Buttons = loaded.Buttons, WarnGames = loaded.WarnGames, Controllers = loaded.Controllers }, loaded);
         Assert.Equal(["settings.json"], Directory.GetFiles(folder.Path).Select(Path.GetFileName));
     }
 
@@ -152,7 +154,8 @@ public class SettingsTests
         Settings s = store.Load(out var problems), d = new();
         Assert.Empty(problems);
         Assert.Equal(d.Buttons, s.Buttons);
-        Assert.Equal(d with { Buttons = s.Buttons, WarnGames = s.WarnGames }, s);
+        Assert.Empty(s.Controllers);
+        Assert.Equal(d with { Buttons = s.Buttons, WarnGames = s.WarnGames, Controllers = s.Controllers }, s);
     }
 
     [Theory]
@@ -178,6 +181,58 @@ public class SettingsTests
         Assert.Equal((XboxButton.B, XboxButton.Menu), (s.Buttons[PadButton.Cross], s.Buttons[PadButton.Create]));
         Assert.Equal(new LightBar { Change = true, Red = 9, Green = 8, Blue = 7, Brightness = 50 }, s.LightBar);
         Assert.Equal(["game.exe"], s.WarnGames);
-        Assert.Equal((true, true, false), (s.ShowNumbers, s.ReportBattery, s.ShareController));
+        Assert.Equal((true, true, false, true), (s.ShowNumbers, s.ReportBattery, s.ShareController, s.Turbo));
+    }
+
+    [Fact]
+    public void A_touchpad_choice_from_before_0_5_0_counts_for_both_sides()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("settings.json"), """{ "buttons": { "Touchpad": "A" } }""");
+        Settings s = new SettingsStore(folder.Path).Load(out List<string> problems);
+        Assert.Empty(problems);
+        Assert.Equal((XboxButton.A, XboxButton.A), (s.Buttons[PadButton.TouchpadLeft], s.Buttons[PadButton.TouchpadRight]));
+    }
+
+    [Fact]
+    public void Controllers_have_their_own_dead_zones_and_the_others_share_theirs()
+    {
+        string mine = PadKey.For(0xA1B2C3D4E5F6)!;
+        Settings s = new Settings { LeftStickDeadZone = 7, SwapSticks = true };
+        s = s.WithTuning(mine, s.TuningFor(mine) with { TriggerFullPress = 40 });
+        Assert.Equal((7, 40), (s.TuningFor(mine).LeftStickDeadZone, s.TuningFor(mine).TriggerFullPress));
+        Assert.Equal((7, 100), (s.TuningFor(null).LeftStickDeadZone, s.TuningFor("other").TriggerFullPress));
+        s = s.WithTuning(null, s.TuningFor(null) with { LeftStickDeadZone = 20 });
+        Assert.Equal((7, 20), (s.TuningFor(mine).LeftStickDeadZone, s.LeftStickDeadZone));
+        var half = new PadState { RightTrigger = 110 };
+        Assert.Equal((255, 110), (new InputProfile(s, mine).Map(half).RightTrigger, new InputProfile(s, PadKey.For(5)).Map(half).RightTrigger));
+        Assert.Equal(20, s.WithoutTuning(mine).TuningFor(mine).LeftStickDeadZone);
+    }
+
+    [Fact]
+    public void Bad_controller_entries_are_dropped_and_bad_values_reset()
+    {
+        var problems = new List<string>();
+        Settings s = SettingsValidator.Clean(new Settings { Controllers = new()
+        {
+            ["../../evil"] = new(), ["0123456789abcdef"] = new() { LeftStickDeadZone = 99, RightStickDeadZone = 9 }, ["1123456789abcdef"] = null!,
+        } }, problems);
+        Assert.Equal(3, problems.Count);
+        Assert.Equal((0, 9), (s.Controllers.Single().Value.LeftStickDeadZone, s.Controllers.Single().Value.RightStickDeadZone));
+
+        problems.Clear();
+        s = SettingsValidator.Clean(new Settings { Controllers = Enumerable.Range(1, 60).ToDictionary(i => PadKey.For((ulong)i)!, _ => new PadTuning()) }, problems);
+        Assert.Equal((SettingsValidator.MaxOwnTunings, 1), (s.Controllers.Count, problems.Count));
+    }
+
+    [Fact]
+    public void A_controller_key_does_not_show_the_address()
+    {
+        Assert.Null(PadKey.For(0));
+        string key = PadKey.For(0xA1B2C3D4E5F6)!;
+        Assert.True(PadKey.IsValid(key));
+        Assert.Equal(key, PadKey.For(0xA1B2C3D4E5F6));
+        Assert.DoesNotContain("a1b2c3", key);
+        Assert.NotEqual(key, PadKey.For(0xA1B2C3D4E5F7));
     }
 }
