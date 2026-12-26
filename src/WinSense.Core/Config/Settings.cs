@@ -30,10 +30,19 @@ public sealed record Settings
     /// <summary>Work from the moment the PC turns on. When false, wait until somebody has signed in.</summary>
     public bool WorkBeforeSignIn { get; set; } = true;
 
-    /// <summary>What each DualSense button does, including the touchpad click and the mic button.</summary>
-    public Dictionary<DualSenseButton, XboxButton> Buttons { get; set; } = StandardButtons();
+    /// <summary>What each button does, including the touchpad click and the mic button.</summary>
+    public Dictionary<PadButton, XboxButton> Buttons { get; set; } = StandardButtons();
 
     public LightBar LightBar { get; set; } = new();
+
+    /// <summary>With two or more controllers, show each one's number on its lights.</summary>
+    public bool ShowNumbers { get; set; } = true;
+
+    /// <summary>Tell Windows the battery level of Bluetooth controllers, for apps that show the batteries of all devices.</summary>
+    public bool ReportBattery { get; set; } = true;
+
+    /// <summary>Let other programs use the controller too. Battery apps can then read it, but games may see two controllers.</summary>
+    public bool ShareController { get; set; }
 
     /// <summary>Minutes before an unused Bluetooth controller is turned off. 0 means never.</summary>
     public int BluetoothIdleMinutes { get; set; }
@@ -49,25 +58,25 @@ public sealed record Settings
     /// <summary>Program file names, such as "game.exe". They are only compared with running programs, never opened or run.</summary>
     public string[] WarnGames { get; set; } = [];
 
-    public static Dictionary<DualSenseButton, XboxButton> StandardButtons() => new()
+    public static Dictionary<PadButton, XboxButton> StandardButtons() => new()
     {
-        [DualSenseButton.DpadUp] = XboxButton.DpadUp,
-        [DualSenseButton.DpadRight] = XboxButton.DpadRight,
-        [DualSenseButton.DpadDown] = XboxButton.DpadDown,
-        [DualSenseButton.DpadLeft] = XboxButton.DpadLeft,
-        [DualSenseButton.Square] = XboxButton.X,
-        [DualSenseButton.Cross] = XboxButton.A,
-        [DualSenseButton.Circle] = XboxButton.B,
-        [DualSenseButton.Triangle] = XboxButton.Y,
-        [DualSenseButton.L1] = XboxButton.LeftBumper,
-        [DualSenseButton.R1] = XboxButton.RightBumper,
-        [DualSenseButton.Create] = XboxButton.View,
-        [DualSenseButton.Options] = XboxButton.Menu,
-        [DualSenseButton.L3] = XboxButton.LeftStick,
-        [DualSenseButton.R3] = XboxButton.RightStick,
-        [DualSenseButton.PS] = XboxButton.Xbox,
-        [DualSenseButton.Touchpad] = XboxButton.View,
-        [DualSenseButton.Mic] = XboxButton.None,
+        [PadButton.DpadUp] = XboxButton.DpadUp,
+        [PadButton.DpadRight] = XboxButton.DpadRight,
+        [PadButton.DpadDown] = XboxButton.DpadDown,
+        [PadButton.DpadLeft] = XboxButton.DpadLeft,
+        [PadButton.Square] = XboxButton.X,
+        [PadButton.Cross] = XboxButton.A,
+        [PadButton.Circle] = XboxButton.B,
+        [PadButton.Triangle] = XboxButton.Y,
+        [PadButton.L1] = XboxButton.LeftBumper,
+        [PadButton.R1] = XboxButton.RightBumper,
+        [PadButton.Create] = XboxButton.View,
+        [PadButton.Options] = XboxButton.Menu,
+        [PadButton.L3] = XboxButton.LeftStick,
+        [PadButton.R3] = XboxButton.RightStick,
+        [PadButton.PS] = XboxButton.Xbox,
+        [PadButton.Touchpad] = XboxButton.View,
+        [PadButton.Mic] = XboxButton.None,
     };
 }
 

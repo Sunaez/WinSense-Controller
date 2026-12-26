@@ -13,9 +13,9 @@ public class SettingsTests
         var s = new Settings();
         Assert.True(s.Enabled);
         Assert.Equal((0, 0, 0, 0, 100), (s.LeftStickDeadZone, s.RightStickDeadZone, s.LeftTriggerDeadZone, s.RightTriggerDeadZone, s.RumbleStrength));
-        Assert.Equal(XboxButton.View, s.Buttons[DualSenseButton.Touchpad]);
-        Assert.Equal(XboxButton.None, s.Buttons[DualSenseButton.Mic]);
-        Assert.Equal(DualSenseState.ButtonCount, s.Buttons.Count);
+        Assert.Equal(XboxButton.View, s.Buttons[PadButton.Touchpad]);
+        Assert.Equal(XboxButton.None, s.Buttons[PadButton.Mic]);
+        Assert.Equal(PadState.ButtonCount, s.Buttons.Count);
         Assert.False(s.LightBar.Change);
         Assert.Equal(0, s.BluetoothIdleMinutes);
         Assert.True(s.StandardLayoutWhenLocked);
@@ -38,8 +38,8 @@ public class SettingsTests
     {
         using var folder = new TempFolder();
         var buttons = Settings.StandardButtons();
-        buttons[DualSenseButton.Cross] = XboxButton.B;
-        buttons[DualSenseButton.Mic] = XboxButton.Xbox;
+        buttons[PadButton.Cross] = XboxButton.B;
+        buttons[PadButton.Mic] = XboxButton.Xbox;
         var saved = new Settings
         {
             Enabled = false, LeftStickDeadZone = 1, RightStickDeadZone = 2, LeftTriggerDeadZone = 3, RightTriggerDeadZone = 4,
@@ -81,7 +81,7 @@ public class SettingsTests
 
         Assert.NotEmpty(problems);
         Assert.Equal((0, 100, true), (s.LeftStickDeadZone, s.RumbleStrength, s.Enabled));
-        Assert.Equal(XboxButton.A, s.Buttons[DualSenseButton.Cross]);
+        Assert.Equal(XboxButton.A, s.Buttons[PadButton.Cross]);
         Assert.Equal(content, File.ReadAllText(folder.File("settings.bad.json")));
         store.Save(s);
         store.Load(out problems);
@@ -139,7 +139,7 @@ public class SettingsTests
         Assert.True(problems.Count == 7, string.Join("\n", problems));
         Assert.Equal((Settings.CurrentVersion, false, 0, 12, 0, 100, 0),
             (s.Version, s.Enabled, s.LeftStickDeadZone, s.RightStickDeadZone, s.LeftTriggerDeadZone, s.RumbleStrength, s.BluetoothIdleMinutes));
-        Assert.Equal((XboxButton.B, XboxButton.B, XboxButton.Y), (s.Buttons[DualSenseButton.Cross], s.Buttons[DualSenseButton.Circle], s.Buttons[DualSenseButton.Triangle]));
+        Assert.Equal((XboxButton.B, XboxButton.B, XboxButton.Y), (s.Buttons[PadButton.Cross], s.Buttons[PadButton.Circle], s.Buttons[PadButton.Triangle]));
         Assert.Equal(["ok.exe"], s.WarnGames);
     }
 
@@ -162,5 +162,22 @@ public class SettingsTests
         var problems = new List<string>();
         Assert.Empty(SettingsValidator.Clean(new Settings { WarnGames = [name] }, problems).WarnGames);
         Assert.Single(problems);
+    }
+
+    [Fact]
+    public void Settings_from_0_3_0_are_kept_and_new_ones_get_their_defaults()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("settings.json"), """
+            { "version": 1, "enabled": true, "leftStickDeadZone": 7, "triggerFullPress": 60, "swapSticks": true, "rumbleStrength": 42,
+              "workBeforeSignIn": false, "buttons": { "Cross": "B", "Create": "Menu" }, "lightBar": { "change": true, "red": 9, "green": 8, "blue": 7, "brightness": 50 },
+              "bluetoothIdleMinutes": 15, "notifyLowBattery": true, "warnGames": [ "game.exe" ] }
+            """);
+        Settings s = new SettingsStore(folder.Path).Load(out List<string> problems);
+        Assert.Equal((7, 60, true, 42, false, 15, true), (s.LeftStickDeadZone, s.TriggerFullPress, s.SwapSticks, s.RumbleStrength, s.WorkBeforeSignIn, s.BluetoothIdleMinutes, s.NotifyLowBattery));
+        Assert.Equal((XboxButton.B, XboxButton.Menu), (s.Buttons[PadButton.Cross], s.Buttons[PadButton.Create]));
+        Assert.Equal(new LightBar { Change = true, Red = 9, Green = 8, Blue = 7, Brightness = 50 }, s.LightBar);
+        Assert.Equal(["game.exe"], s.WarnGames);
+        Assert.Equal((true, true, false), (s.ShowNumbers, s.ReportBattery, s.ShareController));
     }
 }

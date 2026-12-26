@@ -17,15 +17,15 @@ public class WindowTests
     public static TheoryData<string, string, string> States => new()
     {
         { "working", "Working. Your DualSense is acting as an Xbox controller.", "Turn off" },
-        { "waiting", "Ready. Press the PS button to connect.", "Turn off" },
-        { "off", "Off. Your DualSense is behaving normally.", "Turn on" },
-        { "off-until-restart", "Off. Your DualSense is behaving normally.", "Turn on" },
+        { "waiting", "Ready. Press the PS button on a controller to connect it.", "Turn off" },
+        { "off", "Off. Controllers behave normally.", "Turn on" },
+        { "off-until-restart", "Off. Controllers behave normally.", "Turn on" },
         { "blocked", "The controller is probably being blocked by DS4Windows.", "Try again" },
         { "blocked-unknown", "Another program is blocking the controller.", "Try again" },
         { "driver-missing", "The virtual controller driver isn't installed.", "Repair" },
         { "problem", "The controller connected, but something went wrong.", "Try again" },
         { "service-stopped", "The background service isn't running.", "Start service" },
-        { "four-controllers", "Working. Your DualSense is acting as an Xbox controller.", "Turn off" },
+        { "four-controllers", "Working. 4 controllers are acting as Xbox controllers.", "Turn off" },
     };
 
     static StatusReport? Make(string name)
@@ -44,8 +44,8 @@ public class WindowTests
             "four-controllers" => s with
             {
                 State = ServiceState.Working,
-                Controllers = [FakeService.Pad(1), FakeService.Pad(2, ConnectionType.Usb) with { IsEdge = true }, FakeService.Pad(3) with { Shared = true, ConnectedSeconds = 20 },
-                    FakeService.Pad(4) with { Battery = BatteryState.Unknown, RumbleAvailable = false }],
+                Controllers = [FakeService.Pad(1), FakeService.Pad(2, ConnectionType.Usb) with { Model = PadModel.DualSenseEdge }, FakeService.Pad(3) with { Shared = true, ConnectedSeconds = 20 },
+                    FakeService.Pad(4) with { Model = PadModel.DualShock4, Battery = BatteryState.Unknown, RumbleAvailable = false }],
             },
             _ => null,
         };
@@ -57,8 +57,8 @@ public class WindowTests
         {
             string words = Words(w);
             Assert.Contains(sentence, words);
-            Assert.Single(All<Button>(w));
-            Assert.Equal(button, All<Button>(w).Single().Content);
+            Assert.Equal(name is "working" or "waiting" ? [button, "Add a controller"] : [button], All<Button>(w).Select(b => b.Content));
+            if (name == "four-controllers") Assert.Contains("4: DualShock 4", words);
             if (name == "off") Assert.Contains("stays off, even after a restart", words);
             if (name == "off-until-restart") Assert.Contains("back on when the PC restarts", words);
             Picture(w, "status-" + name);
@@ -97,7 +97,7 @@ public class WindowTests
             Assert.Equal(1, service.Asked.Last(r => r.Type == RequestType.SubscribeInput).Controller);
             service.Send(new LiveInput
             {
-                Controller = 1, Buttons = 1u << (int)DualSenseButton.Circle | 1u << (int)DualSenseButton.L1 | 1u << (int)DualSenseButton.DpadUp,
+                Controller = 1, Buttons = 1u << (int)PadButton.Circle | 1u << (int)PadButton.L1 | 1u << (int)PadButton.DpadUp,
                 LeftX = 230, LeftY = 60, RightX = 128, RightY = 128, LeftTrigger = 0, RightTrigger = 170,
             });
             await Settle();
@@ -126,11 +126,11 @@ public class WindowTests
             ComboBox cross = All<ComboBox>(w).Single(c => AutomationProperties.GetName(c) == "What Cross does");
             cross.SelectedItem = Pages.ControllerPage.Targets.First(t => t.Value == XboxButton.B);
             await Settle(700);
-            Assert.Equal(XboxButton.B, service.Settings.Buttons[DualSenseButton.Cross]);
+            Assert.Equal(XboxButton.B, service.Settings.Buttons[PadButton.Cross]);
             Picture(w, "controller-changed");
             ButtonNamed(w, "Reset buttons").Press();
             await Settle(700);
-            Assert.Equal(XboxButton.A, service.Settings.Buttons[DualSenseButton.Cross]);
+            Assert.Equal(XboxButton.A, service.Settings.Buttons[PadButton.Cross]);
             Assert.Equal("A", cross.SelectedItem.ToString());
             ButtonNamed(w, "Test rumble").Press();
             await Settle();
@@ -152,6 +152,9 @@ public class WindowTests
             scroll.ScrollToVerticalOffset(380);
             await Settle();
             Picture(w, "settings-2");
+            scroll.ScrollToVerticalOffset(scroll.ScrollableHeight - 340);
+            await Settle();
+            Picture(w, "settings-battery");
             scroll.ScrollToEnd();
             await Settle();
             Picture(w, "settings-3");
@@ -290,4 +293,31 @@ public class WindowTests
                 }
             }
         });
+
+    [Fact]
+    public Task Adding_a_controller_is_explained_and_the_steps_go_away_again() => Run(new FakeService(), async w =>
+    {
+        Assert.DoesNotContain("hold Create", Words(w));
+        ButtonNamed(w, "Add a controller").Press();
+        await Settle();
+        Assert.Contains("hold Create", Words(w));
+        Assert.True(ButtonNamed(w, "Open Bluetooth settings").IsEnabled);
+        Picture(w, "status-add");
+        ButtonNamed(w, "Hide the steps").Press();
+        await Settle();
+        Assert.DoesNotContain("hold Create", Words(w));
+    });
+
+    [Fact]
+    public Task Sharing_by_choice_is_mentioned_without_a_warning_for_each_controller()
+    {
+        var service = new FakeService { Status = Make("four-controllers") };
+        service.Settings = service.Settings with { ShareController = true };
+        return Run(service, w =>
+        {
+            Assert.Contains("Shared with other apps, as set.", Words(w));
+            Assert.DoesNotContain("also open in another program", Words(w));
+            return Task.CompletedTask;
+        });
+    }
 }

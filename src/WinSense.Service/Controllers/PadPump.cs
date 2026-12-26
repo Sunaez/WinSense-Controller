@@ -8,6 +8,9 @@ namespace WinSense.Service.Controllers;
 /// <summary>The settings a running controller needs. Replaced as a whole when something changes.</summary>
 sealed record PadOptions(InputProfile Profile, int RumbleStrength, LightBar LightBar, int IdleMinutes)
 {
+    /// <summary>The controller number to show on the lights. 0 leaves them unchanged.</summary>
+    public int Number { get; init; }
+
     public static readonly PadOptions Default = new(InputProfile.Standard, 100, new LightBar(), 0);
 }
 
@@ -20,8 +23,8 @@ enum PumpEnd
 }
 
 /// <summary>
-/// Moves input from the DualSense to the virtual controller, and rumble back. Everything runs on one thread. Writing to
-/// the DualSense never makes input wait, because Bluetooth can take a long time to accept a report.
+/// Moves input from the real controller to the virtual one, and rumble back. Everything runs on one thread. Writing to
+/// the real one never makes input wait, because Bluetooth can take a long time to accept a report.
 /// </summary>
 sealed class PadPump : IDisposable
 {
@@ -29,7 +32,7 @@ sealed class PadPump : IDisposable
     const int TestRumbleMs = 600;
     const byte TestRumbleLevel = 180;
 
-    enum Sending { Nothing, Rumble, LightBarRelease, LightBarColour }
+    enum Sending { Nothing, Rumble, LightBarRelease, LightBarColour, Number }
 
     readonly OpenPad pad;
     readonly IVirtualController xbox;
@@ -49,7 +52,7 @@ sealed class PadPump : IDisposable
     long liveButtons, liveAxes;
 
     // Only touched by the pump thread.
-    DualSenseState raw;
+    PadState raw;
     XboxState last;
     IdleTracker idle;
     bool haveInput, sent;
@@ -57,8 +60,16 @@ sealed class PadPump : IDisposable
     Sending sending;
     long writeDeadline, testUntil, nextIdleCheck;
     byte gameBig, gameSmall;
-    bool rumbleDue, releaseDue, colourDue, rumbling;
+    bool rumbleDue, releaseDue, colourDue, numberDue, rumbling;
     LightBar light = new();
+    int number;
+
+    // A DualShock 4 has no number lights, so it gets the colours a PS4 uses for players 1 to 4, not too bright.
+    static readonly LightBar[] NumberColours =
+    [
+        new() { Change = true, Blue = 64 }, new() { Change = true, Red = 64, Blue = 0 },
+        new() { Change = true, Green = 64, Blue = 0 }, new() { Change = true, Red = 64, Blue = 48 },
+    ];
 
     /// <param name="turnOffPad">Switches a Bluetooth controller off. Returns false if that isn't possible.</param>
     public PadPump(OpenPad pad, IVirtualController xbox, WaitHandle stop, PadOptions options, Func<bool> turnOffPad)
@@ -69,7 +80,7 @@ sealed class PadPump : IDisposable
         this.options = options;
         this.turnOffPad = turnOffPad;
         report = new byte[pad.InputLength];
-        outputLength = OutputReport.Length(pad.OutputLength, pad.Bluetooth);
+        outputLength = OutputReport.Length(pad.Model, pad.OutputLength, pad.Bluetooth);
         read = new IoSlot(pad.Handle, pad.InputLength);
         write = new IoSlot(pad.Handle, outputLength);
     }
@@ -86,12 +97,12 @@ sealed class PadPump : IDisposable
     public bool RumbleAvailable => !pad.ReadOnly && xbox.RumbleAvailable;
 
     /// <summary>The latest state, for the app's live view. A mix of two neighbouring reports is possible and harmless.</summary>
-    public DualSenseState Live
+    public PadState Live
     {
         get
         {
             ulong axes = (ulong)Interlocked.Read(ref liveAxes);
-            return new DualSenseState
+            return new PadState
             {
                 Buttons = (uint)Interlocked.Read(ref liveButtons),
                 LeftX = (byte)axes, LeftY = (byte)(axes >> 8), RightX = (byte)(axes >> 16), RightY = (byte)(axes >> 24),
@@ -115,13 +126,14 @@ sealed class PadPump : IDisposable
     public PumpEnd Run()
     {
         idle.Reset(Environment.TickCount64);
-        ApplyLightBar(first: true);
+        ApplyLights(first: true);
 
         WaitHandle[] inputOnly = [stop, read.Done, command, write.Done];
         WaitHandle[] withRumble = [stop, read.Done, command, write.Done, xbox.RumbleChanged];
         WaitHandle[] waits = xbox.RumbleAvailable ? withRumble : inputOnly;
 
         if (!read.Read()) return PumpEnd.Disconnected;
+        SendNext(Environment.TickCount64);
         while (true)
         {
             int which = WaitHandle.WaitAny(waits, NextTimeout(Environment.TickCount64));
@@ -182,7 +194,7 @@ sealed class PadPump : IDisposable
         read.Buffer[..count].CopyTo(report);
         if (!read.Read()) return false;
 
-        if (!ReportParser.TryParse(report.AsSpan(0, count), pad.Bluetooth, out DualSenseState state, out Battery level)) return true;
+        if (!ReportParser.TryParse(report.AsSpan(0, count), pad.Model, pad.Bluetooth, out PadState state, out Battery level)) return true;
         raw = state;
         haveInput = true;
         Submit();
@@ -222,17 +234,25 @@ sealed class PadPump : IDisposable
         }
         if (haveInput) Submit(); // a held button follows a new layout at once
         if (rumbling) rumbleDue = true;
-        ApplyLightBar(first: false);
+        ApplyLights(first: false);
     }
 
-    void ApplyLightBar(bool first)
+    void ApplyLights(bool first)
     {
-        LightBar wanted = options.LightBar;
+        PadOptions now = options;
+        bool ds4 = pad.Model == PadModel.DualShock4;
+        if (now.Number != number)
+        {
+            number = now.Number;
+            numberDue = number != 0 && !ds4;
+        }
+        // On a DualShock 4 a colour the user chose matters more than the number.
+        LightBar wanted = ds4 && number != 0 && !now.LightBar.Change ? NumberColours[(number - 1) & 3] : now.LightBar;
         if (!first && wanted == light) return;
         // Once "leave unchanged" is chosen, the controller sets its own colour again the next time it connects.
         if (wanted.Change)
         {
-            releaseDue |= !light.Change;
+            releaseDue |= !light.Change && !ds4;
             colourDue = true;
         }
         light = wanted;
@@ -251,7 +271,7 @@ sealed class PadPump : IDisposable
             big = OutputReport.Scale(big, options.RumbleStrength);
             small = OutputReport.Scale(small, options.RumbleStrength);
             rumbling = big != 0 || small != 0;
-            OutputReport.WriteRumble(buffer, pad.Bluetooth, ref sequence, big, small);
+            OutputReport.WriteRumble(buffer, pad.Model, pad.Bluetooth, ref sequence, big, small);
         }
         else if (releaseDue)
         {
@@ -263,8 +283,14 @@ sealed class PadPump : IDisposable
         {
             colourDue = false;
             sending = Sending.LightBarColour;
-            OutputReport.WriteLightBar(buffer, pad.Bluetooth, ref sequence, OutputReport.Scale(light.Red, light.Brightness),
+            OutputReport.WriteLightBar(buffer, pad.Model, pad.Bluetooth, ref sequence, OutputReport.Scale(light.Red, light.Brightness),
                 OutputReport.Scale(light.Green, light.Brightness), OutputReport.Scale(light.Blue, light.Brightness));
+        }
+        else if (numberDue)
+        {
+            numberDue = false;
+            sending = Sending.Number;
+            OutputReport.WriteNumber(buffer, pad.Bluetooth, ref sequence, number);
         }
         else
         {
@@ -292,6 +318,7 @@ sealed class PadPump : IDisposable
         if (what == Sending.Rumble) rumbleDue = true;
         if (what == Sending.LightBarRelease) releaseDue = true;
         if (what == Sending.LightBarColour) colourDue = true;
+        if (what == Sending.Number) numberDue = number != 0;
     }
 
     void CheckIdle(long now)
@@ -308,7 +335,7 @@ sealed class PadPump : IDisposable
         bool unsure = write.Pending && sending == Sending.Rumble;
         if (write.Finish(100) == IoSlot.StillPending) write.Cancel();
         if (!rumbling && !unsure) return;
-        OutputReport.WriteRumble(write.Buffer, pad.Bluetooth, ref sequence, 0, 0);
+        OutputReport.WriteRumble(write.Buffer, pad.Model, pad.Bluetooth, ref sequence, 0, 0);
         if (write.Write(outputLength) && write.Finish(100) == IoSlot.StillPending) write.Cancel();
     }
 

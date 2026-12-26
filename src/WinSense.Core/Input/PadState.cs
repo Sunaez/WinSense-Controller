@@ -1,7 +1,7 @@
 namespace WinSense.Core.Input;
 
-/// <summary>Every digital button on the DualSense that can be remapped. The number is its bit in <see cref="DualSenseState.Buttons"/>.</summary>
-public enum DualSenseButton
+/// <summary>Every digital button that can be remapped, named as on the DualSense. On a DualShock 4 Create is called Share, and there is no mic button. The number is its bit in <see cref="PadState.Buttons"/>.</summary>
+public enum PadButton
 {
     DpadUp = 0,
     DpadRight = 1,
@@ -23,13 +23,13 @@ public enum DualSenseButton
 }
 
 /// <summary>What the physical controller reported, before any mapping or dead zones.</summary>
-public struct DualSenseState
+public struct PadState
 {
     public const int ButtonCount = 17;
 
-    /// <summary>One bit per <see cref="DualSenseButton"/>.</summary>
+    /// <summary>One bit per <see cref="PadButton"/>.</summary>
     public uint Buttons;
     public byte LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger;
 
-    public readonly bool IsPressed(DualSenseButton button) => (Buttons & (1u << (int)button)) != 0;
+    public readonly bool IsPressed(PadButton button) => (Buttons & (1u << (int)button)) != 0;
 }

@@ -9,7 +9,7 @@ public class InputTests
 
     static XboxState New(byte[] report, bool bluetooth, out bool ok)
     {
-        ok = ReportParser.TryParse(report, bluetooth, out DualSenseState s, out _);
+        ok = ReportParser.TryParse(report, PadModel.DualSense, bluetooth, out PadState s, out _);
         return ok ? InputProfile.Standard.Map(s) : default;
     }
 
@@ -58,8 +58,8 @@ public class InputTests
                     report[0] = id;
                     AssertSameAsPrototype(report, bluetooth);
                 }
-        Assert.False(ReportParser.TryParse([], false, out _, out _));
-        Assert.False(ReportParser.TryParse([], true, out _, out _));
+        Assert.False(ReportParser.TryParse([], PadModel.DualSense, false, out _, out _));
+        Assert.False(ReportParser.TryParse([], PadModel.DualSense, true, out _, out _));
     }
 
     [Theory, MemberData(nameof(Kinds))]
@@ -103,8 +103,8 @@ public class InputTests
     [Fact]
     public void Mic_button_is_read_from_full_reports_but_the_basic_counter_is_not_mistaken_for_it()
     {
-        Assert.True(Reports.Parse(Kind.Usb, Reports.Make(Kind.Usb, c: 0x04)).IsPressed(DualSenseButton.Mic));
-        Assert.True(Reports.Parse(Kind.Bluetooth, Reports.Make(Kind.Bluetooth, c: 0x04)).IsPressed(DualSenseButton.Mic));
+        Assert.True(Reports.Parse(Kind.Usb, Reports.Make(Kind.Usb, c: 0x04)).IsPressed(PadButton.Mic));
+        Assert.True(Reports.Parse(Kind.Bluetooth, Reports.Make(Kind.Bluetooth, c: 0x04)).IsPressed(PadButton.Mic));
         Assert.Equal(0u, Reports.Parse(Kind.BluetoothBasic, Reports.Make(Kind.BluetoothBasic, c: 0xFC)).Buttons);
     }
 
@@ -132,7 +132,7 @@ public class InputTests
     {
         Reports.Parse(Kind.BluetoothBasic, Reports.Make(Kind.BluetoothBasic), out Battery basic);
         Assert.Equal(Battery.Unknown, basic);
-        Assert.True(ReportParser.TryParse(new byte[] { 1, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0 }, false, out _, out Battery shortReport));
+        Assert.True(ReportParser.TryParse(new byte[] { 1, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0 }, PadModel.DualSense, false, out _, out Battery shortReport));
         Assert.Equal(Battery.Unknown, shortReport);
     }
 
@@ -140,7 +140,7 @@ public class InputTests
     public void Idle_tracker_ignores_jitter_but_not_use()
     {
         var idle = new IdleTracker();
-        DualSenseState s = Reports.Parse(Kind.Usb, Reports.Make(Kind.Usb));
+        PadState s = Reports.Parse(Kind.Usb, Reports.Make(Kind.Usb));
         idle.Reset(0);
         idle.Update(s, 0);
         s.LeftX += 3;
@@ -159,5 +159,58 @@ public class InputTests
         idle.Update(s, 130_000);
         idle.Update(s, 200_000); // a held button does
         Assert.False(idle.IsIdle(1, 259_999));
+    }
+
+    [Theory]
+    [InlineData(Kind.Ds4Usb), InlineData(Kind.Ds4Bluetooth), InlineData(Kind.Ds4Basic)]
+    public void A_dualshock_4_gives_the_same_xbox_input_as_a_dualsense(Kind kind)
+    {
+        var random = new Random(7);
+        for (int i = 0; i < 20_000; i++)
+        {
+            byte R() => (byte)random.Next(256);
+            (byte lx, byte ly, byte rx, byte ry, byte l2, byte r2, byte a, byte b, byte c) = (R(), R(), R(), R(), R(), R(), R(), R(), (byte)(R() & ~4));
+            PadState expected = Reports.Parse(Kind.Usb, Reports.Make(Kind.Usb, lx, ly, rx, ry, l2, r2, a, b, c));
+            // Above the lowest two bits of the last byte is a counter, which must never look like the mic button.
+            PadState actual = Reports.Parse(kind, Reports.Make(kind, lx, ly, rx, ry, l2, r2, a, b, (byte)(c | i << 2)));
+            Assert.Equal(expected, actual);
+        }
+    }
+
+    [Theory]
+    [InlineData(0x00, BatteryState.Discharging, 5)]
+    [InlineData(0x07, BatteryState.Discharging, 75)]
+    [InlineData(0x0A, BatteryState.Discharging, 100)]
+    [InlineData(0x14, BatteryState.Charging, 45)]
+    [InlineData(0x1A, BatteryState.Charging, 100)]
+    [InlineData(0x1B, BatteryState.Full, 100)]
+    [InlineData(0x1E, BatteryState.Fault, 0)]
+    [InlineData(0x1F, BatteryState.Fault, 0)]
+    [InlineData(0x68, BatteryState.Discharging, 85)] // headphones plugged in
+    public void Battery_of_a_dualshock_4(byte status, BatteryState state, int percent)
+    {
+        foreach (Kind kind in new[] { Kind.Ds4Usb, Kind.Ds4Bluetooth })
+        {
+            Reports.Parse(kind, Reports.Make(kind, battery: status), out Battery battery);
+            Assert.Equal(new Battery(state, percent), battery);
+        }
+        Reports.Parse(Kind.Ds4Basic, Reports.Make(Kind.Ds4Basic, battery: status), out Battery basic);
+        Assert.Equal(Battery.Unknown, basic);
+    }
+
+    [Fact]
+    public void Reports_of_any_length_and_kind_never_read_too_far()
+    {
+        foreach (PadModel model in Enum.GetValues<PadModel>())
+            foreach (bool bluetooth in new[] { false, true })
+                for (int id = 0; id < 256; id++)
+                    for (int length = 0; length <= 80; length++)
+                    {
+                        byte[] report = new byte[length];
+                        if (length > 0) report[0] = (byte)id;
+                        ReportParser.TryParse(report, model, bluetooth, out _, out _);
+                    }
+        Assert.False(ReportParser.TryParse(Reports.Make(Kind.Bluetooth), PadModel.DualShock4, true, out _, out _));
+        Assert.False(ReportParser.TryParse(Reports.Make(Kind.Ds4Bluetooth), PadModel.DualSense, true, out _, out _));
     }
 }

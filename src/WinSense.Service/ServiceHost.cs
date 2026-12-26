@@ -52,7 +52,7 @@ sealed class ServiceHost : IPipeHandler
         catch (Exception e) { startupProblems.Add($"\"Off until restart\" couldn't be read (error {e.HResult & 0xFFFF})."); }
 
         var services = new SessionServices(pads, new ViGEmBus(), log, TurnOffIdlePad);
-        manager = new ControllerManager(services, BlockerFinder.Find, settings, offUntilRestart);
+        manager = new ControllerManager(services, BlockerFinder.Find, settings, offUntilRestart) { Batteries = new BatteryReporter(BluetoothBattery.Write, log) };
         pipe = new PipeServer(pipeName, this, log);
         lockTimer = new Timer(_ => RecheckLock());
     }
@@ -74,7 +74,7 @@ sealed class ServiceHost : IPipeHandler
             (false, _) => "It is turned off.",
             (_, true) => "It is turned off until the PC restarts.",
             _ when manager.Held => "It waits until someone signs in, as set.",
-            _ => "Waiting for a DualSense.",
+            _ => "Waiting for a controller.",
         });
         startupProblems.ForEach(log.Warning);
         LogSpeed(ready);
@@ -301,7 +301,7 @@ sealed class ServiceHost : IPipeHandler
     public LiveInput? GetLive(int controller, uint? clientSession)
     {
         if (manager.Locked || clientSession != WindowsSessions.Console) return null;
-        if (!manager.TryGetLive(controller, out DualSenseState s)) return null;
+        if (!manager.TryGetLive(controller, out PadState s)) return null;
         return new LiveInput
         {
             Controller = controller, Buttons = s.Buttons,

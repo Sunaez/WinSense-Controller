@@ -12,19 +12,25 @@ enum SessionState
     Ended,
     /// <summary>The device isn't a gamepad, so leave it alone.</summary>
     NotAGamepad,
+    /// <summary>The same controller already works over its other connection.</summary>
+    Duplicate,
     Blocked,
     DriverMissing,
     Failed,
 }
 
 /// <summary>What the manager gives every session.</summary>
-sealed record SessionServices(IPadSource Pads, IVirtualBus Bus, ILog Log, Func<OpenPad, bool> TurnOffPad);
+sealed record SessionServices(IPadSource Pads, IVirtualBus Bus, ILog Log, Func<OpenPad, bool> TurnOffPad)
+{
+    public ConnectedPads Connected { get; } = new();
+}
 
-/// <summary>One physical DualSense paired with one virtual Xbox controller, on its own thread.</summary>
+/// <summary>One physical controller paired with one virtual Xbox controller, on its own thread.</summary>
 sealed class ControllerSession : IDisposable
 {
     readonly SessionServices services;
     readonly string path;
+    readonly bool share;
     readonly Action ended;
     readonly ManualResetEvent stop = new(false);
     readonly Thread thread;
@@ -37,6 +43,10 @@ sealed class ControllerSession : IDisposable
     volatile string? problem;
 
     public int Id { get; }
+    /// <summary>See <see cref="PadOptions.Number"/>.</summary>
+    public int Number { get { lock (gate) return options.Number; } }
+    /// <summary>See <see cref="OpenPad.Address"/>. Known once it has been opened.</summary>
+    public (ulong Address, bool Bluetooth) Identity { get; private set; }
     public SessionState State => state;
     public bool Finished => state is not (SessionState.Connecting or SessionState.Working);
     /// <summary>What went wrong, in plain English.</summary>
@@ -44,10 +54,11 @@ sealed class ControllerSession : IDisposable
     /// <summary>For <see cref="SessionState.Blocked"/>: see <see cref="PadBlockedException.AccessDenied"/>.</summary>
     public bool AccessDenied { get; private set; }
 
-    public ControllerSession(int id, string path, PadOptions options, SessionServices services, Action ended)
+    public ControllerSession(int id, string path, bool share, PadOptions options, SessionServices services, Action ended)
     {
         Id = id;
         this.path = path;
+        this.share = share;
         this.options = options;
         this.services = services;
         this.ended = ended;
@@ -57,7 +68,7 @@ sealed class ControllerSession : IDisposable
 
     public void SignalStop() => stop.Set();
 
-    /// <summary>Unplugs the virtual controller and closes the DualSense.</summary>
+    /// <summary>Unplugs the virtual controller and closes the real one.</summary>
     public bool Stop()
     {
         stop.Set();
@@ -89,7 +100,7 @@ sealed class ControllerSession : IDisposable
         }
     }
 
-    public bool TryGetLive(out DualSenseState live)
+    public bool TryGetLive(out PadState live)
     {
         lock (gate)
         {
@@ -108,7 +119,7 @@ sealed class ControllerSession : IDisposable
             return new ControllerStatus
             {
                 Id = Id,
-                IsEdge = opened.IsEdge,
+                Model = opened.Model,
                 Connection = opened.Bluetooth ? ConnectionType.Bluetooth : ConnectionType.Usb,
                 Battery = battery.State,
                 BatteryPercent = battery.Percent,
@@ -148,13 +159,25 @@ sealed class ControllerSession : IDisposable
 
     SessionState Work()
     {
-        using OpenPad? pad = services.Pads.Open(path);
+        using OpenPad? pad = services.Pads.Open(path, share);
         if (pad is null) return SessionState.NotAGamepad;
+        Identity = (pad.Address, pad.Bluetooth);
+        if (!services.Connected.TryUse(pad.Address, pad.Bluetooth))
+        {
+            services.Log.Info($"The {pad.Model.Name()} is connected by USB and Bluetooth at once, so it is used only once.");
+            return SessionState.Duplicate;
+        }
+        try { return Work(pad); }
+        finally { services.Connected.Release(pad.Address, pad.Bluetooth); }
+    }
 
-        // Closed in reverse order: our reads and writes, then the virtual controller, then the DualSense.
+    SessionState Work(OpenPad pad)
+    {
+
+        // Closed in reverse order: our reads and writes, then the virtual controller, then the real one.
         using IVirtualController xbox = services.Bus.PlugIn();
         using PadPump running = Attach(pad, xbox);
-        string name = pad.IsEdge ? "DualSense Edge" : "DualSense";
+        string name = pad.Model.Name();
         try
         {
             services.Log.Info($"{name} connected by {(pad.Bluetooth ? "Bluetooth" : "USB")}, now acting as an Xbox controller.{pad.Note}");

@@ -14,10 +14,19 @@ public sealed class ManagerTests : IDisposable
     readonly FakeLog log = new();
     readonly ControllerManager manager;
     string? blocker = "HidHide";
+    readonly Dictionary<ulong, int> shown = [];
+    readonly BatteryReporter batteries;
 
     public ManagerTests()
     {
-        manager = new ControllerManager(new SessionServices(source, bus, log, _ => false), _ => blocker, new Settings(), offUntilRestart: false) { Locked = false };
+        batteries = new BatteryReporter((address, percent) =>
+        {
+            lock (shown)
+                if (percent is { } p) shown[address] = p;
+                else shown.Remove(address);
+            return true;
+        }, log);
+        manager = new ControllerManager(new SessionServices(source, bus, log, _ => false), _ => blocker, new Settings(), offUntilRestart: false) { Locked = false, Batteries = batteries };
         manager.Start();
     }
 
@@ -25,6 +34,7 @@ public sealed class ManagerTests : IDisposable
     {
         Assert.True(manager.Stop(5000));
         Assert.Equal(0, bus.Live);
+        Assert.Empty(shown);
         foreach (FakePad pad in source.Pads.Values) pad.Dispose();
     }
 
@@ -156,7 +166,7 @@ public sealed class ManagerTests : IDisposable
     public void The_lock_screen_uses_the_standard_layout()
     {
         var buttons = Settings.StandardButtons();
-        buttons[DualSenseButton.Cross] = XboxButton.None;
+        buttons[PadButton.Cross] = XboxButton.None;
         var settings = new Settings { Buttons = buttons, LeftStickDeadZone = 50 };
         manager.Apply(settings, false);
         FakePad pad = Connect();
@@ -239,5 +249,112 @@ public sealed class ManagerTests : IDisposable
             Assert.Equal(before, source.Scans); // and it rests again
         }
         finally { Assert.True(quiet.Stop(5000)); }
+    }
+
+    int? Shown(ulong address)
+    {
+        lock (shown) return shown.TryGetValue(address, out int percent) ? percent : null;
+    }
+
+    void WaitForShown(ulong address, int? percent) =>
+        Assert.True(SpinWait.SpinUntil(() => Shown(address) == percent, 5000), $"Expected {percent}, got {Shown(address)}.");
+
+    void WaitForCount(int count) =>
+        Assert.True(SpinWait.SpinUntil(() => manager.GetStatus().Controllers.Length == count, 5000), $"Expected {count} controllers.");
+
+    [Fact]
+    public void The_same_controller_on_cable_and_bluetooth_counts_once_and_the_other_takes_over()
+    {
+        FakePad wireless = source.Add(bluetooth: true, address: 0xA1B2C3D4E5F6);
+        manager.Wake();
+        bus.Next();
+        WaitFor(ServiceState.Working);
+        source.Add(address: 0xA1B2C3D4E5F6);
+        manager.Wake();
+        Assert.True(SpinWait.SpinUntil(() => log.Lines.Any(l => l.Contains("at once")), 3000));
+        Assert.False(bus.PluggedIn.TryTake(out _, 1500));
+        Assert.Equal(ConnectionType.Bluetooth, Assert.Single(manager.GetStatus().Controllers).Connection);
+        Assert.Equal(2, source.Opens); // and it isn't opened again and again
+
+        source.Remove(wireless);
+        bus.Next();
+        Assert.True(SpinWait.SpinUntil(() => manager.GetStatus().Controllers is [{ Connection: ConnectionType.Usb }], 3000));
+    }
+
+    [Fact]
+    public void Different_controllers_are_never_taken_for_the_same_one()
+    {
+        source.Add(address: 5);                   // two copies with the same made-up address
+        source.Add(address: 5);
+        source.Add();                             // and two that don't tell
+        source.Add(bluetooth: true);
+        manager.Wake();
+        WaitForCount(4);
+    }
+
+    [Fact]
+    public void Numbers_appear_with_the_second_controller_and_never_for_one_alone()
+    {
+        FakePad first = Connect();
+        WaitForCount(1);
+        Assert.Null(first.NextWritten(1500));
+        FakePad second = source.Add(model: PadModel.DualShock4);
+        manager.Wake();
+        byte[] one = first.NextWritten()!, two = second.NextWritten()!;
+        Assert.Equal((0x10, 0b00100), (one[2], one[1 + 43]));
+        Assert.Equal([0x02, 0, 0, 0, 0, 64, 0, 0], two[1..9]);
+        Assert.Equal([PadModel.DualSense, PadModel.DualShock4], manager.GetStatus().Controllers.Select(c => c.Model));
+    }
+
+    [Fact]
+    public void Numbers_can_be_switched_off()
+    {
+        manager.Apply(new Settings { ShowNumbers = false }, false);
+        FakePad first = Connect(), second = Connect();
+        WaitForCount(2);
+        Assert.Null(first.NextWritten(1500));
+        Assert.Null(second.NextWritten(100));
+    }
+
+    [Fact]
+    public void Batteries_of_bluetooth_controllers_are_passed_on_and_removed_again()
+    {
+        FakePad sense = source.Add(bluetooth: true, address: 11), four = source.Add(bluetooth: true, address: 12, model: PadModel.DualShock4);
+        FakePad cable = source.Add(address: 13);
+        manager.Wake();
+        WaitForCount(3);
+        Assert.Empty(shown);                      // nothing is known yet
+        sense.Send(Reports.Make(Kind.Bluetooth, battery: 0x07));
+        four.Send(Reports.Make(Kind.Ds4Bluetooth, battery: 0x1B));
+        cable.Send(Reports.Make(Kind.Usb, battery: 0x17));
+        WaitForShown(11, 75);
+        WaitForShown(12, 100);
+        sense.Send(Reports.Make(Kind.Bluetooth, battery: 0x06));
+        WaitForShown(11, 65);
+        Assert.Null(Shown(13));
+
+        source.Remove(sense);
+        WaitForShown(11, null);
+        manager.Apply(new Settings { ReportBattery = false }, false);
+        WaitForShown(12, null);
+        manager.Apply(new Settings(), false);
+        WaitForShown(12, 100);                    // and it is gone again after stopping: see Dispose
+    }
+
+    [Fact]
+    public async Task Sharing_takes_effect_at_once_and_only_when_chosen()
+    {
+        Connect();
+        FakeXbox first = bus.Next();
+        WaitFor(ServiceState.Working);
+        Assert.False(manager.GetStatus().Controllers.Single().Shared);
+        manager.Apply(new Settings { RumbleStrength = 50 }, false);
+        await Settle();
+        Assert.False(first.Unplugged);            // other settings don't interrupt anything
+        manager.Apply(new Settings { ShareController = true }, false);
+        await Settle();
+        Assert.True(first.Unplugged);
+        bus.Next();
+        Assert.True(SpinWait.SpinUntil(() => manager.GetStatus().Controllers is [{ Shared: true }], 3000));
     }
 }

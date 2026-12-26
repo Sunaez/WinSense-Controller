@@ -49,7 +49,7 @@ public static class SettingsValidator
     }
 
     // Always returns an entry for every button. Buttons that aren't listed keep their standard meaning.
-    static Dictionary<DualSenseButton, XboxButton> CleanButtons(Dictionary<DualSenseButton, XboxButton>? buttons, List<string> problems)
+    static Dictionary<PadButton, XboxButton> CleanButtons(Dictionary<PadButton, XboxButton>? buttons, List<string> problems)
     {
         var result = Settings.StandardButtons();
         if (buttons is null)

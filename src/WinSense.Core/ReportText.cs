@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using WinSense.Core.Input;
 using WinSense.Core.Ipc;
 using WinSense.Core.Logging;
 
@@ -43,8 +44,8 @@ public static partial class ReportText
         Add("HidHide", f.HidHideInstalled ? "installed" : "not installed");
         Add("Controller programs", f.Programs.Length == 0 ? "none running" : string.Join(", ", f.Programs));
         foreach (ControllerStatus c in f.Status?.Controllers ?? [])
-            Add($"Controller {c.Id}", $"{(c.IsEdge ? "DualSense Edge" : "DualSense")}, {c.Connection}, battery {c.Battery} {c.BatteryPercent}%, " +
-                $"rumble {(c.RumbleAvailable ? "available" : "not available")}{(c.Shared ? ", shared with another program" : "")}, connected for {c.ConnectedSeconds} s");
+            Add($"Controller {c.Id}", $"{c.Model.Name()}, {c.Connection}, battery {c.Battery} {c.BatteryPercent}%, " +
+                $"rumble {(c.RumbleAvailable ? "available" : "not available")}{(c.Shared ? ", shared with other programs" : "")}, connected for {c.ConnectedSeconds} s");
 
         text.AppendLine().AppendLine("Log, newest first").AppendLine();
         foreach (LogEntry e in f.Log.Reverse().Take(MaxLines)) text.AppendLine(e.Format());

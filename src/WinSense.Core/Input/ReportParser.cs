@@ -1,45 +1,38 @@
 namespace WinSense.Core.Input;
 
 /// <summary>
-/// Reads the three input reports a DualSense sends. The offsets for sticks, triggers and buttons come from the
-/// prototype; the battery and mic button positions come from the layout documented by the Linux hid-playstation driver.
+/// Reads the input reports a DualSense or DualShock 4 sends. For the DualSense, the offsets for sticks, triggers and
+/// buttons come from the prototype. Everything else comes from the layouts documented by the Linux hid-playstation driver.
 /// </summary>
 public static class ReportParser
 {
-    const int UsbBattery = 53, BluetoothBattery = 54;
-
     // D-pad values run clockwise from up; anything above 7 means released.
-    const byte Up = 1 << (int)DualSenseButton.DpadUp, Right = 1 << (int)DualSenseButton.DpadRight,
-        Down = 1 << (int)DualSenseButton.DpadDown, Left = 1 << (int)DualSenseButton.DpadLeft;
+    const byte Up = 1 << (int)PadButton.DpadUp, Right = 1 << (int)PadButton.DpadRight,
+        Down = 1 << (int)PadButton.DpadDown, Left = 1 << (int)PadButton.DpadLeft;
 
     static ReadOnlySpan<byte> Dpad => [Up, Up | Right, Right, Down | Right, Down, Down | Left, Left, Up | Left, 0, 0, 0, 0, 0, 0, 0, 0];
 
     /// <summary>False if this isn't an input report we understand, which the caller should simply ignore.</summary>
     /// <param name="report">Exactly the bytes received, starting with the report ID.</param>
-    public static bool TryParse(ReadOnlySpan<byte> report, bool bluetooth, out DualSenseState state, out Battery battery)
+    public static bool TryParse(ReadOnlySpan<byte> report, PadModel model, bool bluetooth, out PadState state, out Battery battery)
     {
         state = default;
         battery = Battery.Unknown;
         if (report.IsEmpty) return false;
 
-        int sticks, triggers, buttons, batteryAt = int.MaxValue;
-        bool basic = false;
-        if (!bluetooth && report[0] == 0x01 && report.Length >= 11)
+        bool ds4 = model == PadModel.DualShock4;
+        int sticks, buttons, triggers, batteryAt, needed;
+        switch (report[0], bluetooth, ds4)
         {
-            sticks = 1; triggers = 5; buttons = 8; batteryAt = UsbBattery;
+            case (0x01, false, false): (sticks, triggers, buttons, batteryAt, needed) = (1, 5, 8, 53, 11); break;
+            case (0x31, true, false): (sticks, triggers, buttons, batteryAt, needed) = (2, 6, 9, 54, 12); break;
+            case (0x01, false, true): (sticks, buttons, triggers, batteryAt, needed) = (1, 5, 8, 30, 10); break;
+            case (0x11, true, true): (sticks, buttons, triggers, batteryAt, needed) = (3, 7, 10, 32, 12); break;
+            // The basic Bluetooth report, which is the same for both and has no battery level.
+            case (0x01, true, _): (sticks, buttons, triggers, batteryAt, needed) = (1, 5, 8, int.MaxValue, 10); break;
+            default: return false;
         }
-        else if (bluetooth && report[0] == 0x31 && report.Length >= 12)
-        {
-            sticks = 2; triggers = 6; buttons = 9; batteryAt = BluetoothBattery;
-        }
-        else if (bluetooth && report[0] == 0x01 && report.Length >= 10)
-        {
-            sticks = 1; triggers = 8; buttons = 5; basic = true;
-        }
-        else
-        {
-            return false;
-        }
+        if (report.Length < needed) return false;
 
         state.LeftX = report[sticks];
         state.LeftY = report[sticks + 1];
@@ -50,25 +43,25 @@ public static class ReportParser
 
         int a = report[buttons], b = report[buttons + 1], c = report[buttons + 2];
         uint pressed = Dpad[a & 0x0F];
-        pressed |= Bit(a, 0x10, DualSenseButton.Square);
-        pressed |= Bit(a, 0x20, DualSenseButton.Cross);
-        pressed |= Bit(a, 0x40, DualSenseButton.Circle);
-        pressed |= Bit(a, 0x80, DualSenseButton.Triangle);
-        pressed |= Bit(b, 0x01, DualSenseButton.L1);
-        pressed |= Bit(b, 0x02, DualSenseButton.R1);
-        pressed |= Bit(b, 0x10, DualSenseButton.Create);
-        pressed |= Bit(b, 0x20, DualSenseButton.Options);
-        pressed |= Bit(b, 0x40, DualSenseButton.L3);
-        pressed |= Bit(b, 0x80, DualSenseButton.R3);
-        pressed |= Bit(c, 0x01, DualSenseButton.PS);
-        pressed |= Bit(c, 0x02, DualSenseButton.Touchpad);
-        // In the basic report the rest of this byte is a counter, not buttons.
-        if (!basic) pressed |= Bit(c, 0x04, DualSenseButton.Mic);
+        pressed |= Bit(a, 0x10, PadButton.Square);
+        pressed |= Bit(a, 0x20, PadButton.Cross);
+        pressed |= Bit(a, 0x40, PadButton.Circle);
+        pressed |= Bit(a, 0x80, PadButton.Triangle);
+        pressed |= Bit(b, 0x01, PadButton.L1);
+        pressed |= Bit(b, 0x02, PadButton.R1);
+        pressed |= Bit(b, 0x10, PadButton.Create);
+        pressed |= Bit(b, 0x20, PadButton.Options);
+        pressed |= Bit(b, 0x40, PadButton.L3);
+        pressed |= Bit(b, 0x80, PadButton.R3);
+        pressed |= Bit(c, 0x01, PadButton.PS);
+        pressed |= Bit(c, 0x02, PadButton.Touchpad);
+        // In the basic report and on a DualShock 4 the rest of this byte is a counter, not buttons.
+        if (!ds4 && !(bluetooth && report[0] == 0x01)) pressed |= Bit(c, 0x04, PadButton.Mic);
         state.Buttons = pressed;
 
-        if (report.Length > batteryAt) battery = Battery.FromStatusByte(report[batteryAt]);
+        if (report.Length > batteryAt) battery = ds4 ? Battery.FromDualShock4(report[batteryAt]) : Battery.FromDualSense(report[batteryAt]);
         return true;
     }
 
-    static uint Bit(int value, int mask, DualSenseButton button) => (value & mask) != 0 ? 1u << (int)button : 0;
+    static uint Bit(int value, int mask, PadButton button) => (value & mask) != 0 ? 1u << (int)button : 0;
 }
