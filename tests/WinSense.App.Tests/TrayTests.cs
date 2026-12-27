@@ -27,6 +27,28 @@ public class TrayTests
     }
 
     [Fact]
+    public void Notifications_and_the_tray_use_the_names_that_controllers_were_given()
+    {
+        ControllerStatus one = FakeService.Pad(1), two = FakeService.Pad(2) with { Battery = BatteryState.Full };
+        Settings named = All.With(one.Key, p => p with { Name = "Couch" });
+        var n = new Notices();
+        n.Next(Waiting, named, []);
+        Assert.Contains("Couch, Bluetooth", Assert.Single(n.Next(Working(), named, [])).Text);
+        Assert.Contains("Couch has about 9% left", Assert.Single(n.Next(Working(9), named, [])).Text);
+
+        string Hover(Settings? s, params ControllerStatus[] pads) =>
+            App.Hover(Waiting with { State = ServiceState.Working, Controllers = pads }, StatusText.For(Waiting), s);
+        Assert.Equal("Working. Battery: 75%", Hover(null, one));
+        Assert.Equal("Working. Couch: 75%", Hover(named, one));
+        Assert.Equal("Working. Couch: 75%, 2: Full", Hover(named, one, two));
+        // With long names, there wouldn't be room for every battery.
+        ControllerStatus[] four = [.. Enumerable.Range(1, 4).Select(i => FakeService.Pad(i))];
+        Settings long_ = four.Aggregate(All, (s, c) => s.With(c.Key, p => p with { Name = new string('x', 30) }));
+        Assert.Equal("Working. 1: 75%, 2: 75%, 3: 75%, 4: 75%", Hover(long_, four));
+        Assert.Equal(StatusText.For(Waiting).Sentence, App.Hover(Waiting, StatusText.For(Waiting), named));
+    }
+
+    [Fact]
     public void Only_a_lasting_problem_is_told_and_only_once()
     {
         var n = new Notices();

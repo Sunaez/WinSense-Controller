@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using WinSense.Core.Config;
 using WinSense.Core.Ipc;
 
 namespace WinSense.App;
@@ -37,6 +38,7 @@ public partial class App : Application
         ThreadPool.RegisterWaitForSingleObject(openRequest, (_, _) => Dispatcher.BeginInvoke(() => Open()), null, Timeout.Infinite, executeOnlyOnce: false);
 
         SetUpWheel();
+        Look.Follow();
         model = new AppModel(new PipeClient());
         tray = new TrayIcon { Menu = DescribeMenu };
         tray.Opened += () => Open();
@@ -68,7 +70,7 @@ public partial class App : Application
             }
         }
         StatusText text = StatusText.For(model.Status);
-        tray.Show(text.Mark, Hover(model.Status, text));
+        tray.Show(text.Mark, Hover(model.Status, text, model.LastSettings));
         if (model.Settings is not { } s && (s = model.LastSettings!) is null) return;
         IEnumerable<string> running = s.WarnGames.Length == 0 ? [] : RunningPrograms();
         foreach (Notice notice in notices.Next(model.Status, s, running)) tray.Notify(notice);
@@ -76,17 +78,22 @@ public partial class App : Application
 
     static List<string> RunningPrograms() => [.. Process.GetProcesses().Select(p => { using (p) return p.ProcessName + ".exe"; })];
 
-    internal static string Hover(StatusReport? status, StatusText text) =>
-        status?.Controllers is { Length: > 0 } pads
-            ? "Working. " + (pads.Length == 1 ? $"Battery: {StatusText.Battery(pads[0])}" : string.Join(", ", pads.Select(c => $"{c.Id}: {StatusText.Battery(c)}")))
-            : text.Sentence;
+    internal static string Hover(StatusReport? status, StatusText text, Settings? settings)
+    {
+        if (status?.Controllers is not { Length: > 0 } pads) return text.Sentence;
+        if (pads.Length == 1) return $"Working. {settings?.NameOf(pads[0].Key) ?? "Battery"}: {StatusText.Battery(pads[0])}";
+        string all = All(c => settings?.NameOf(c.Key) ?? c.Id.ToString());
+        return all.Length <= TrayIcon.MaxTip ? all : All(c => c.Id.ToString()); // rather no names than no battery at the end
+
+        string All(Func<ControllerStatus, string> name) => "Working. " + string.Join(", ", pads.Select(c => $"{name(c)}: {StatusText.Battery(c)}"));
+    }
 
     (string, bool, string?) DescribeMenu()
     {
         StatusText text = StatusText.For(model.Status);
         bool on = model.Status is { State: not ServiceState.Off };
         // "Turn off" must always be there while it's on, whatever else is wrong.
-        return (Hover(model.Status, text), on, on ? "Turn off" : text.Button);
+        return (Hover(model.Status, text, model.LastSettings), on, on ? "Turn off" : text.Button);
     }
 
     async void Do(TrayCommand command)

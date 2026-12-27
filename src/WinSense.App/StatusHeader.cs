@@ -54,8 +54,8 @@ sealed class StatusHeader
         Strip = new Border
         {
             Child = strip, Padding = new Thickness(24, 12, 24, 13), Visibility = Visibility.Collapsed,
-            Background = Ui.Brush("Raised"), BorderBrush = Ui.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1),
-        };
+            BorderThickness = new Thickness(0, 0, 0, 1),
+        }.Box("Raised", "Line");
 
         Bar.Visibility = Visibility.Hidden;
         model.StatusChanged += Update;
@@ -85,6 +85,8 @@ sealed class StatusHeader
             if (shown?.Sentence != text.Sentence) problem.Text = "";
             shown = text;
             mark.Mark = text.Mark;
+            // Read out once: the sentence says the same as the word, and more.
+            AutomationProperties.SetLiveSetting(word, text.Fix == Fix.TurnOff ? AutomationLiveSetting.Polite : AutomationLiveSetting.Off);
             word.Text = text.Word;
             fix.Content = text.Button;
             off.Visibility = text.Fix == Fix.TurnOff ? Visibility.Visible : Visibility.Collapsed;

@@ -6,6 +6,9 @@ namespace WinSense.Core.Config;
 /// <summary>Everything that can be set for one controller. The defaults behave exactly like the prototype.</summary>
 public record PadSettings
 {
+    /// <summary>What the user calls this controller. Empty for the usual name. Only shown on this PC, never in a log or report.</summary>
+    public string Name { get; set; } = "";
+
     public int LeftStickDeadZone { get; set; }
     public int RightStickDeadZone { get; set; }
     public int LeftTriggerDeadZone { get; set; }
@@ -19,7 +22,7 @@ public record PadSettings
     public bool InvertRightStick { get; set; }
     public bool SwapSticks { get; set; }
 
-    /// <summary>What each button does, including the touchpad and the mic button.</summary>
+    /// <summary>What each button and trigger does. Ones the controller doesn't have are in here too.</summary>
     public Dictionary<PadButton, XboxButton> Buttons { get; set; } = StandardButtons();
 
     /// <summary>Holding PS and pulling a trigger chooses its turbo speed. Never at the lock screen.</summary>
@@ -34,7 +37,7 @@ public record PadSettings
     /// <summary>Only these values, also when this is really a <see cref="Settings"/>.</summary>
     public PadSettings Plain() => new(this);
 
-    /// <summary>Everything back to how it is without any changes. Stays what it is, so the rest of a <see cref="Settings"/> is kept.</summary>
+    /// <summary>Everything back to how it is without any changes, except the name. Stays what it is, so the rest of a <see cref="Settings"/> is kept.</summary>
     public PadSettings Standard()
     {
         var d = new PadSettings();
@@ -77,6 +80,12 @@ public record PadSettings
         [PadButton.Mic] = XboxButton.None,
         [PadButton.TouchpadLeft] = XboxButton.View,
         [PadButton.TouchpadRight] = XboxButton.View,
+        [PadButton.FnLeft] = XboxButton.None,
+        [PadButton.FnRight] = XboxButton.None,
+        [PadButton.BackLeft] = XboxButton.None,
+        [PadButton.BackRight] = XboxButton.None,
+        [PadButton.L2] = XboxButton.LeftTrigger,
+        [PadButton.R2] = XboxButton.RightTrigger,
     };
 }
 

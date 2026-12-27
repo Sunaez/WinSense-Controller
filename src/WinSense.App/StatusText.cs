@@ -1,3 +1,4 @@
+using WinSense.Core.Config;
 using WinSense.Core.Input;
 using WinSense.Core.Ipc;
 
@@ -30,8 +31,12 @@ sealed record StatusText(Mark Mark, string Sentence, string? Detail, string Butt
         ? $"Working. {status.Controllers.Length} controllers are acting as Xbox controllers."
         : $"Working. Your {(status.Controllers is [var only] ? only.Model.Name() : "controller")} is acting as an Xbox controller.";
 
-    /// <summary>With several controllers, each needs its number to be told apart.</summary>
-    public static string Name(ControllerStatus c, int count) => count > 1 ? $"{c.Id}: {c.Model.Name()}" : c.Model.Name();
+    /// <summary>The name it was given, or else the kind. With several controllers, each also needs its number to be told apart.</summary>
+    public static string Name(ControllerStatus c, int count, Settings? settings)
+    {
+        string name = settings?.NameOf(c.Key) ?? c.Model.Name();
+        return count > 1 ? $"{c.Id}: {name}" : name;
+    }
 
     static string OffDetail(StatusReport status)
     {

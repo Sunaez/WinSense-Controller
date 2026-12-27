@@ -15,9 +15,9 @@ static class Palette
     // The same colour is always the same brush, so nothing is drawn again without a reason.
     static readonly Dictionary<uint, SolidColorBrush> brushes = [];
 
-    /// <summary>Easy to see on the dark background, which not every light bar colour is.</summary>
+    /// <summary>Easy to see on the dark background, which not every light bar colour is. A contrast theme has its own colour for this.</summary>
     public static Brush Accent(int number, PadSettings? settings) =>
-        settings is { LightBar: { Change: true } bar } ? Of(bar) : Brush(Numbered[(Math.Max(number, 1) - 1) & 3]);
+        Look.Contrast is { } contrast ? contrast : settings is { LightBar: { Change: true } bar } ? Of(bar) : Brush(Numbered[(Math.Max(number, 1) - 1) & 3]);
 
     public static Brush Of(LightBar bar) => Brush(Readable(Rgb(bar)));
 

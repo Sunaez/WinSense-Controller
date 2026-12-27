@@ -9,18 +9,19 @@ public class TurboTests
     const uint Ps = 1u << (int)PadButton.PS, Cross = 1u << (int)PadButton.Cross;
     readonly Turbo turbo = new();
     long now = 1_000_000;
+    uint held;
 
     public TurboTests() => Send();
 
     // One report, as the service handles it.
-    XboxState Send(uint buttons = 0, byte l2 = 0, byte r2 = 0, int after = 4)
+    XboxState Send(uint buttons = 0, byte l2 = 0, byte r2 = 0, int after = 4, InputProfile? profile = null)
     {
+        profile ??= InputProfile.Standard;
         now += after;
         var s = new PadState { Buttons = buttons, LeftX = 128, LeftY = 128, RightX = 128, RightY = 128, LeftTrigger = l2, RightTrigger = r2 };
         turbo.Before(ref s, now);
-        XboxState x = InputProfile.Standard.Map(s);
-        turbo.After(ref x, now);
-        return x;
+        turbo.Repeat(ref s, profile, now);
+        return profile.Map(s, ref held);
     }
 
     void Choose(int times, bool right = true)
@@ -181,10 +182,32 @@ public class TurboTests
             XboxState expected = InputProfile.Standard.Map(s);
             now += 4;
             turbo.Before(ref s, now);
-            XboxState x = InputProfile.Standard.Map(s);
-            turbo.After(ref x, now);
-            Assert.Equal(expected, x);
+            turbo.Repeat(ref s, InputProfile.Standard, now);
+            Assert.Equal(expected, InputProfile.Standard.Map(s));
         }
+    }
+
+    [Fact]
+    public void Turbo_repeats_whatever_the_trigger_acts_as_and_leaves_the_dead_zone_alone()
+    {
+        var profile = new InputProfile(new PadSettings { RightTriggerDeadZone = 50 }.WithButton(PadButton.R2, XboxButton.A));
+        Choose(1);
+        Watch(2000, () => Send());
+        for (int i = 0; i < 500; i++) Assert.Equal(0, Send(r2: 100, profile: profile).Buttons); // inside the dead zone
+        Assert.Equal(Turbo.Light.Normal, turbo.LightAt(now));
+
+        int presses = 0;
+        bool before = false;
+        for (int i = 0; i < 1250; i++) // 5 seconds
+        {
+            XboxState x = Send(r2: 255, profile: profile);
+            Assert.Equal(0, x.RightTrigger);
+            bool pressed = x.Buttons == 0x1000;
+            if (i == 0) Assert.True(pressed);
+            if (pressed && !before) presses++;
+            before = pressed;
+        }
+        Assert.InRange(presses, 39, 41);
     }
 
     // Every different light in turn.

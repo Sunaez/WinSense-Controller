@@ -4,7 +4,7 @@ using System.Windows.Media;
 namespace WinSense.App;
 
 /// <summary>Where a stick really is, and how much of its middle is ignored.</summary>
-sealed class StickScope : FrameworkElement
+sealed class StickScope : Drawn
 {
     byte x = 128, y = 128;
     int deadZone;
@@ -41,7 +41,7 @@ sealed class StickScope : FrameworkElement
 }
 
 /// <summary>How far a trigger is pulled, with the part that is ignored and the point where it counts as fully pressed.</summary>
-sealed class TriggerScope : FrameworkElement
+sealed class TriggerScope : Drawn
 {
     byte value;
     int deadZone, full = 100;

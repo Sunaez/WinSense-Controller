@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -17,7 +18,7 @@ namespace WinSense.App.Tests;
 /// <summary>Answers like the service would, from memory.</summary>
 sealed class FakeService : IServiceClient
 {
-    public StatusReport? Status = new() { State = ServiceState.Working, StartsWithWindows = true, Version = "0.7.0", Controllers = [Pad(1)] };
+    public StatusReport? Status = new() { State = ServiceState.Working, StartsWithWindows = true, Version = "0.8.0", Controllers = [Pad(1)] };
     public Settings Settings = new();
     public string? Refuse;
     public readonly List<Request> Asked = [];
@@ -107,6 +108,16 @@ static class Stage
 
     public static Button ButtonNamed(DependencyObject root, string text) => All<Button>(root).Single(b => (b.Content as string) == text);
 
+    /// <summary>Goes to a part of the controller's settings.</summary>
+    public static void Open(MainWindow window, string tab)
+    {
+        All<TabItem>(window).Single(t => (string)t.Header == tab).IsSelected = true;
+        window.UpdateLayout();
+    }
+
+    public static void Type(this UIElement element, Key key) =>
+        element.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(element), 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+
     public static void Press(this Button b)
     {
         Assert.True(b.IsEnabled, $"{b.Content} can't be clicked.");
@@ -132,7 +143,7 @@ static class Stage
     {
         string folder = Directory.CreateTempSubdirectory("winsense-app").FullName;
         using var log = new RollingLog(folder);
-        log.Info("Service 0.7.0 started. Waiting for a controller.");
+        log.Info("Service 0.8.0 started. Waiting for a controller.");
         log.Info("DualSense connected by Bluetooth. Rumble works.");
         log.Info("The PC is locked, so the standard button layout is used.");
         log.Info("The PC is unlocked, so your own settings are used.");

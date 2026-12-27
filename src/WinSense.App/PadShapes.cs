@@ -21,19 +21,26 @@ static class PadShapes
     static readonly Geometry leftBumper = Frozen("M62,50 C66,42 80,37 98,37 C112,37 122,41 127,50 L127,60 L62,60 Z");
     public static readonly Geometry[] Triggers = [leftTrigger, Mirror(leftTrigger)], Bumpers = [leftBumper, Mirror(leftBumper)];
 
-    /// <summary>What can be pointed at, in the order the keyboard goes through it. The triggers have no button of their own.</summary>
-    public static readonly (PadButton? Button, bool Right, Rect Area)[] Spots =
+    // Only on a DualSense Edge. The back buttons are behind the body, so just their ends can be seen between the grips.
+    static readonly Geometry leftBack = Frozen("M101,190 L122,190 L122,220 C122,230 116,236 109,236 C103,236 99,231 99,224 Z");
+    public static readonly Geometry[] BackButtons = [leftBack, Mirror(leftBack)];
+    public static readonly Rect FnLeft = new(133, 194, 26, 11), FnRight = new(241, 194, 26, 11);
+
+    /// <summary>What can be pointed at, in the order the keyboard goes through it.</summary>
+    public static readonly (PadButton Button, Rect Area)[] Spots =
     [
-        (null, false, new(66, 6, 54, 30)), (PadButton.L1, false, new(62, 36, 66, 14)),
-        (null, true, new(280, 6, 54, 30)), (PadButton.R1, false, new(272, 36, 66, 14)),
-        (PadButton.Create, false, new(114, 62, 16, 26)), (PadButton.TouchpadLeft, false, new(134, 58, 66, 66)),
-        (PadButton.TouchpadRight, false, new(200, 58, 66, 66)), (PadButton.Options, false, new(270, 62, 16, 26)),
-        (PadButton.DpadUp, false, new(86, 80, 16, 20)), (PadButton.DpadLeft, false, new(67, 98, 20, 16)),
-        (PadButton.DpadRight, false, new(101, 98, 20, 16)), (PadButton.DpadDown, false, new(86, 112, 16, 20)),
-        (PadButton.Triangle, false, Around(306, 84, 11)), (PadButton.Square, false, Around(284, 106, 11)),
-        (PadButton.Circle, false, Around(328, 106, 11)), (PadButton.Cross, false, Around(306, 128, 11)),
-        (PadButton.L3, false, Around(146, 164, 25)), (PadButton.PS, false, Around(200, 150, 10)),
-        (PadButton.Mic, false, new(188, 167, 24, 14)), (PadButton.R3, false, Around(254, 164, 25)),
+        (PadButton.L2, new(66, 6, 54, 30)), (PadButton.L1, new(62, 36, 66, 14)),
+        (PadButton.R2, new(280, 6, 54, 30)), (PadButton.R1, new(272, 36, 66, 14)),
+        (PadButton.Create, new(114, 62, 16, 26)), (PadButton.TouchpadLeft, new(134, 58, 66, 66)),
+        (PadButton.TouchpadRight, new(200, 58, 66, 66)), (PadButton.Options, new(270, 62, 16, 26)),
+        (PadButton.DpadUp, new(86, 80, 16, 20)), (PadButton.DpadLeft, new(67, 98, 20, 16)),
+        (PadButton.DpadRight, new(101, 98, 20, 16)), (PadButton.DpadDown, new(86, 112, 16, 20)),
+        (PadButton.Triangle, Around(306, 84, 11)), (PadButton.Square, Around(284, 106, 11)),
+        (PadButton.Circle, Around(328, 106, 11)), (PadButton.Cross, Around(306, 128, 11)),
+        (PadButton.L3, Around(146, 164, 25)), (PadButton.PS, Around(200, 150, 10)),
+        (PadButton.Mic, new(188, 167, 24, 14)), (PadButton.R3, Around(254, 164, 25)),
+        (PadButton.BackLeft, new(98, 206, 26, 32)), (PadButton.FnLeft, new(130, 191, 32, 17)),
+        (PadButton.FnRight, new(238, 191, 32, 17)), (PadButton.BackRight, new(276, 206, 26, 32)),
     ];
 
     static Rect Around(double x, double y, double r) => new(x - r, y - r, 2 * r, 2 * r);

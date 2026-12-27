@@ -10,6 +10,7 @@ static class PadNames
     [
         new("A", XboxButton.A), new("B", XboxButton.B), new("X", XboxButton.X), new("Y", XboxButton.Y),
         new("Left bumper", XboxButton.LeftBumper), new("Right bumper", XboxButton.RightBumper),
+        new("Left trigger", XboxButton.LeftTrigger), new("Right trigger", XboxButton.RightTrigger),
         new("Left stick press", XboxButton.LeftStick), new("Right stick press", XboxButton.RightStick),
         new("D-pad up", XboxButton.DpadUp), new("D-pad down", XboxButton.DpadDown), new("D-pad left", XboxButton.DpadLeft), new("D-pad right", XboxButton.DpadRight),
         new("View", XboxButton.View), new("Menu", XboxButton.Menu), new("Xbox button", XboxButton.Xbox), new("Nothing", XboxButton.None),
@@ -25,6 +26,8 @@ static class PadNames
         PadButton.L3 => "Left stick press", PadButton.R3 => "Right stick press",
         PadButton.TouchpadLeft or PadButton.Touchpad => model == PadModel.DualShock4 ? "Touchpad" : "Touchpad left",
         PadButton.TouchpadRight => "Touchpad right",
+        PadButton.FnLeft => "Left Fn button", PadButton.FnRight => "Right Fn button",
+        PadButton.BackLeft => "Left back button", PadButton.BackRight => "Right back button",
         _ => b.ToString(),
     };
 }

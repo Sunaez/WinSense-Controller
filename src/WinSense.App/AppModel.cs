@@ -93,6 +93,14 @@ sealed class AppModel
         SettingsEdited?.Invoke();
     }
 
+    /// <summary>Changes them all at once, so every page has to show them again.</summary>
+    public void Replace(Settings settings)
+    {
+        if (Settings is null) return;
+        Edit(_ => settings);
+        SettingsLoaded?.Invoke();
+    }
+
     public async Task SaveNowAsync()
     {
         save.Stop();

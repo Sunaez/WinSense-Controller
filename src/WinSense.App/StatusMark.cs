@@ -4,7 +4,7 @@ using System.Windows.Media;
 namespace WinSense.App;
 
 /// <summary>The state as a shape as well as a colour: tick, ring, bar, triangle or cross.</summary>
-sealed class StatusMark : FrameworkElement
+sealed class StatusMark : Drawn
 {
     Mark mark;
 

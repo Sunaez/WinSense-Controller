@@ -19,6 +19,9 @@ public enum XboxButton
     B,
     X,
     Y,
+    /// <summary>The triggers have no bit of their own. A button pulls them all the way.</summary>
+    LeftTrigger,
+    RightTrigger,
 }
 
 /// <summary>The state of the virtual Xbox 360 controller, in the units the driver expects.</summary>
@@ -37,7 +40,7 @@ public struct XboxState : IEquatable<XboxState>
     public static bool operator ==(XboxState a, XboxState b) => a.Equals(b);
     public static bool operator !=(XboxState a, XboxState b) => !a.Equals(b);
 
-    /// <summary>The bit each button uses in <see cref="Buttons"/>.</summary>
+    /// <summary>The bit each button uses in <see cref="Buttons"/>. 0 for the triggers, which are values.</summary>
     public static ushort BitFor(XboxButton button) => button switch
     {
         XboxButton.DpadUp => 0x0001,

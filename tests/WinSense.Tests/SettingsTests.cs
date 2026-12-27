@@ -41,13 +41,15 @@ public class SettingsTests
         var buttons = PadSettings.StandardButtons();
         buttons[PadButton.Cross] = XboxButton.B;
         buttons[PadButton.Mic] = XboxButton.Xbox;
+        buttons[PadButton.BackLeft] = XboxButton.LeftTrigger;
+        buttons[PadButton.R2] = XboxButton.RightBumper;
         var saved = new Settings
         {
             Enabled = false, LeftStickDeadZone = 1, RightStickDeadZone = 2, LeftTriggerDeadZone = 3, RightTriggerDeadZone = 4,
             RumbleStrength = 55, Buttons = buttons, LightBar = new LightBar { Change = true, Red = 1, Green = 2, Blue = 3, Brightness = 40 },
             BluetoothIdleMinutes = 15, StandardLayoutWhenLocked = false, OpenTrayAtSignIn = false,
             NotifyConnected = true, NotifyLowBattery = true, NotifyProblem = false, WarnGames = ["game.exe", "Other Game.exe"], Turbo = false,
-            Controllers = new() { ["0123456789abcdef"] = new PadSettings { LeftStickDeadZone = 5, TriggerFullPress = 50, RumbleStrength = 20, SwapSticks = true, LeftStickCircular = true, Buttons = buttons, BluetoothIdleMinutes = 5 } },
+            Controllers = new() { ["0123456789abcdef"] = new PadSettings { Name = "Zoë's 🎮", LeftStickDeadZone = 5, TriggerFullPress = 50, RumbleStrength = 20, SwapSticks = true, LeftStickCircular = true, Buttons = buttons, BluetoothIdleMinutes = 5 } },
         };
         var store = new SettingsStore(folder.Path);
         store.Save(new Settings()); // saving over an existing file
@@ -223,7 +225,9 @@ public class SettingsTests
     public void A_new_controller_beyond_the_most_that_are_kept_replaces_the_oldest_and_still_fits_in_one_message()
     {
         Settings s = new();
-        for (uint i = 1; i <= Settings.MaxControllers + 1; i++) s = s.With(PadKey.For(i), p => p with { LightBar = new LightBar { Change = true, Red = 255, Green = 255 } });
+        // With the longest names, in letters that take the most room.
+        string name = new('\u4E2D', SettingsValidator.MaxNameLength);
+        for (uint i = 1; i <= Settings.MaxControllers + 1; i++) s = s.With(PadKey.For(i), p => p with { Name = name, LightBar = new LightBar { Change = true, Red = 255, Green = 255 } });
         Assert.Equal(Settings.MaxControllers, s.Controllers.Count);
         Assert.False(s.Controllers.ContainsKey(PadKey.For(1)!));
         Assert.True(s.Controllers.ContainsKey(PadKey.For(Settings.MaxControllers + 1)!));
@@ -270,6 +274,90 @@ public class SettingsTests
         problems.Clear();
         s = SettingsValidator.Clean(new Settings { Controllers = Enumerable.Range(1, 60).ToDictionary(i => PadKey.For((ulong)i)!, _ => new PadSettings()) }, problems);
         Assert.Equal((Settings.MaxControllers, 1), (s.Controllers.Count, problems.Count));
+    }
+
+    [Fact]
+    public void Settings_from_0_7_0_get_the_new_buttons_and_no_name()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("settings.json"), """
+            { "version": 2, "buttons": { "Cross": "B", "Mic": "Y" }, "controllers": { "0123456789abcdef": { "rumbleStrength": 30, "buttons": { "Circle": "A" } } } }
+            """);
+        Settings s = new SettingsStore(folder.Path).Load(out List<string> problems);
+        Assert.Empty(problems);
+        PadSettings own = s.For("0123456789abcdef");
+        Assert.Equal((XboxButton.B, XboxButton.Y, 30, XboxButton.A), (s.Buttons[PadButton.Cross], s.Buttons[PadButton.Mic], own.RumbleStrength, own.Buttons[PadButton.Circle]));
+        foreach (PadSettings p in new[] { s, own })
+        {
+            Assert.Equal(PadState.ButtonCount, p.Buttons.Count);
+            Assert.Equal((XboxButton.None, XboxButton.LeftTrigger, XboxButton.RightTrigger, ""), (p.Buttons[PadButton.BackLeft], p.Buttons[PadButton.L2], p.Buttons[PadButton.R2], p.Name));
+        }
+        Assert.Null(s.NameOf("0123456789abcdef"));
+    }
+
+    [Fact]
+    public void A_name_belongs_to_one_controller_and_survives_a_reset()
+    {
+        string mine = PadKey.For(1)!, other = PadKey.For(2)!;
+        Settings s = new Settings().With(mine, p => p with { Name = "Couch", RumbleStrength = 5 });
+        Assert.Equal(("Couch", null, null), (s.NameOf(mine), s.NameOf(other), s.NameOf(null)));
+        s = s.With(mine, p => p.Standard()).With(other, p => p with { RumbleStrength = 6 });
+        Assert.Equal(("Couch", 100, null), (s.NameOf(mine), s.For(mine).RumbleStrength, s.NameOf(other)));
+
+        // Not for controllers that connect for the first time, or they would all have it.
+        Assert.Equal("", SettingsValidator.Clean(new Settings { Name = "Everyone" }, []).Name);
+    }
+
+    [Theory]
+    [InlineData("  Couch  ", "Couch", 0), InlineData("", "", 0), InlineData("a\nb", "", 1), InlineData("1234567890123456789012345678901", "", 1), InlineData(null, "", 0)]
+    public void Names_are_short_and_on_one_line(string? name, string kept, int problemCount)
+    {
+        var problems = new List<string>();
+        Settings s = SettingsValidator.Clean(new Settings { Controllers = new() { [PadKey.For(1)!] = new PadSettings { Name = name! } } }, problems);
+        Assert.Equal((kept, problemCount), (s.For(PadKey.For(1)).Name, problems.Count));
+    }
+
+    [Fact]
+    public void An_exported_file_brings_everything_back_except_whether_it_is_on()
+    {
+        string key = PadKey.For(7)!;
+        Settings mine = new Settings { Enabled = false, ShareController = true, WarnGames = ["game.exe"], LeftStickDeadZone = 9 }
+            .With(key, p => (p with { Name = "Desk", TriggerFullPress = 30 }).WithButton(PadButton.BackRight, XboxButton.RightTrigger));
+        byte[] file = SettingsFile.Write(mine);
+        Settings back = SettingsFile.Read(file, out List<string> problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(["game.exe"], back.WarnGames);
+        Assert.Equal((true, true, 9, "Desk", 30, XboxButton.RightTrigger),
+            (back.Enabled, back.ShareController, back.LeftStickDeadZone, back.NameOf(key), back.For(key).TriggerFullPress, back.For(key).Buttons[PadButton.BackRight]));
+        Assert.Equal(file, SettingsFile.Write(back));
+
+        // The service's own file is the same kind, with or without the mark some editors add.
+        using var folder = new TempFolder();
+        var store = new SettingsStore(folder.Path);
+        store.Save(mine);
+        Assert.Equal(file, SettingsFile.Write(SettingsFile.Read(File.ReadAllBytes(store.FilePath), out _)!));
+        Assert.NotNull(SettingsFile.Read([0xEF, 0xBB, 0xBF, .. file], out _));
+    }
+
+    [Theory]
+    [InlineData(""), InlineData("null"), InlineData("[]"), InlineData("{}"), InlineData("{"), InlineData("hello"), InlineData("7")]
+    [InlineData("""{ "name": "some-package", "version": "1.2.3", "buttons": {} }"""), InlineData("""{ "version": 2 }"""), InlineData("""{ "version": 2, "buttons": 5 }""")]
+    [InlineData("""{ "version": 99999999999, "buttons": {} }"""), InlineData("""{ "version": 2, "buttons": { "Cross": "Nonsense" } }""")]
+    public void A_file_that_is_something_else_is_refused_instead_of_resetting_everything(string text)
+    {
+        Assert.Null(SettingsFile.Read(Encoding.UTF8.GetBytes(text), out List<string> problems));
+        Assert.Contains("isn't a file with settings", Assert.Single(problems));
+    }
+
+    [Fact]
+    public void A_newer_or_huge_file_is_refused_and_bad_values_are_repaired()
+    {
+        Assert.Null(SettingsFile.Read(Encoding.UTF8.GetBytes($$"""{ "version": {{Settings.CurrentVersion + 1}}, "buttons": {} }"""), out List<string> problems));
+        Assert.Contains("newer version", Assert.Single(problems));
+        Assert.Null(SettingsFile.Read(new byte[SettingsFile.MaxSize + 1], out problems));
+        Assert.Contains("too large", Assert.Single(problems));
+        Settings s = SettingsFile.Read("""{ "version": 2, "buttons": {}, "rumbleStrength": 900, "leftStickDeadZone": 8 }"""u8, out problems)!;
+        Assert.Equal((100, 8, 1), (s.RumbleStrength, s.LeftStickDeadZone, problems.Count));
     }
 
     [Fact]

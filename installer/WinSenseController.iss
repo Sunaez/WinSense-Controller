@@ -42,6 +42,7 @@ OutputBaseFilename=WinSenseController-Setup
 Source: "{#DriverFile}"; DestDir: "{app}\driver"; DestName: "ViGEmBus.exe"; Flags: ignoreversion
 Source: "{#ServiceDir}\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs
 Source: "licences\*"; DestDir: "{app}\licences"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\licences"; DestName: "WinSenseController.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\WinSenseController"; Filename: "{app}\bin\WinSense.App.exe"; Comment: "Status, settings and logs"

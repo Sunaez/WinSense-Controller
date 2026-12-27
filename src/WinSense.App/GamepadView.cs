@@ -6,7 +6,7 @@ using WinSense.Core.Ipc;
 namespace WinSense.App;
 
 /// <summary>A drawing of a controller that moves and lights up as the real one is used.</summary>
-sealed class GamepadView : FrameworkElement
+sealed class GamepadView : Drawn
 {
     PadModel model;
     LiveInput? input;
@@ -15,7 +15,7 @@ sealed class GamepadView : FrameworkElement
     PadButton? pointed;
     IReadOnlySet<PadButton> changed = new HashSet<PadButton>();
 
-    /// <summary>A DualShock 4 has no mic button and one touchpad button.</summary>
+    /// <summary>A DualShock 4 has no mic button and one touchpad button. An Edge has four buttons more.</summary>
     public PadModel Model { get => model; set => Set(ref model, value); }
     /// <summary>Null when there is nothing to show.</summary>
     public LiveInput? Input { get => input; set => Set(ref input, value); }
@@ -63,12 +63,18 @@ sealed class GamepadView : FrameworkElement
         for (int side = 0; side < 2; side++)
         {
             int value = side == 0 ? input?.LeftTrigger ?? 0 : input?.RightTrigger ?? 0;
-            dc.DrawGeometry(shell, line, PadShapes.Triggers[side]);
-            if (value == 0) continue;
+            dc.DrawGeometry(shell, null, PadShapes.Triggers[side]);
             double height = 34 * value / 255.0;
             dc.PushClip(new RectangleGeometry(new Rect(0, 40 - height, PadShapes.Width, height)));
             dc.DrawGeometry(colour, null, PadShapes.Triggers[side]);
             dc.Pop();
+            dc.DrawGeometry(null, Line(side == 0 ? PadButton.L2 : PadButton.R2), PadShapes.Triggers[side]);
+        }
+        bool edge = model == PadModel.DualSenseEdge;
+        if (edge)
+        {
+            dc.DrawGeometry(Fill(PadButton.BackLeft, hole), Line(PadButton.BackLeft), PadShapes.BackButtons[0]);
+            dc.DrawGeometry(Fill(PadButton.BackRight, hole), Line(PadButton.BackRight), PadShapes.BackButtons[1]);
         }
         dc.DrawGeometry(Fill(PadButton.L1, shell), Line(PadButton.L1), PadShapes.Bumpers[0]);
         dc.DrawGeometry(Fill(PadButton.R1, shell), Line(PadButton.R1), PadShapes.Bumpers[1]);
@@ -102,7 +108,12 @@ sealed class GamepadView : FrameworkElement
         Stick(PadShapes.LeftStick, input?.LeftX ?? 128, input?.LeftY ?? 128, PadButton.L3);
         Stick(PadShapes.RightStick, input?.RightX ?? 128, input?.RightY ?? 128, PadButton.R3);
         Dot(PadButton.PS, 200, 150, 9);
-        if (model != PadModel.DualShock4) Pill(PadButton.Mic, 190, 170, 20, 8, 4);
+        if (!one) Pill(PadButton.Mic, 190, 170, 20, 8, 4);
+        if (edge)
+        {
+            Pill(PadButton.FnLeft, PadShapes.FnLeft.X, PadShapes.FnLeft.Y, PadShapes.FnLeft.Width, PadShapes.FnLeft.Height, 4);
+            Pill(PadButton.FnRight, PadShapes.FnRight.X, PadShapes.FnRight.Y, PadShapes.FnRight.Width, PadShapes.FnRight.Height, 4);
+        }
         dc.Pop();
         dc.Pop();
 

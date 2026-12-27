@@ -9,7 +9,12 @@ public class MappingTests
     static PadState Pressed(params PadButton[] buttons)
     {
         var s = new PadState { LeftX = 128, LeftY = 128, RightX = 128, RightY = 128 };
-        foreach (PadButton b in buttons) s.Buttons |= 1u << (int)b;
+        foreach (PadButton b in buttons)
+        {
+            if (b == PadButton.L2) s.LeftTrigger = 255;
+            else if (b == PadButton.R2) s.RightTrigger = 255;
+            else s.Buttons |= 1u << (int)b;
+        }
         return s;
     }
 
@@ -25,7 +30,48 @@ public class MappingTests
     {
         foreach (PadButton from in Enum.GetValues<PadButton>())
             foreach (XboxButton to in Enum.GetValues<XboxButton>())
-                Assert.Equal(XboxState.BitFor(to), new InputProfile(Remap((from, to))).Map(Pressed(from)).Buttons);
+            {
+                XboxState x = new InputProfile(Remap((from, to))).Map(Pressed(from));
+                Assert.Equal((XboxState.BitFor(to), to == XboxButton.LeftTrigger ? 255 : 0, to == XboxButton.RightTrigger ? 255 : 0), (x.Buttons, x.LeftTrigger, x.RightTrigger));
+            }
+    }
+
+    [Fact]
+    public void Triggers_can_be_swapped_and_stay_gradual()
+    {
+        var swapped = new InputProfile(Remap((PadButton.L2, XboxButton.RightTrigger), (PadButton.R2, XboxButton.LeftTrigger)) with { LeftTriggerDeadZone = 20 });
+        XboxState x = swapped.Map(new PadState { LeftTrigger = 40, RightTrigger = 77 });
+        Assert.Equal((77, 0), (x.LeftTrigger, x.RightTrigger)); // the dead zone stays with L2
+        for (int raw = 0; raw < 256; raw++) Assert.Equal(DeadZone.Trigger((byte)raw, 20), swapped.Map(new PadState { LeftTrigger = (byte)raw }).RightTrigger);
+    }
+
+    [Fact]
+    public void A_button_and_a_trigger_for_the_same_thing_do_not_cancel_each_other()
+    {
+        var profile = new InputProfile(Remap((PadButton.L1, XboxButton.LeftTrigger), (PadButton.R2, XboxButton.LeftTrigger)));
+        Assert.Equal(90, profile.Map(new PadState { LeftTrigger = 30, RightTrigger = 90 }).LeftTrigger);
+        PadState both = Pressed(PadButton.L1);
+        both.LeftTrigger = 30;
+        Assert.Equal((255, 0, 0), (profile.Map(both).LeftTrigger, profile.Map(both).RightTrigger, profile.Map(both).Buttons));
+        // Two buttons for the same one also work together.
+        var twice = new InputProfile(Remap((PadButton.BackLeft, XboxButton.A), (PadButton.R2, XboxButton.A)));
+        Assert.Equal(0x1000, twice.Map(Pressed(PadButton.Cross, PadButton.BackLeft, PadButton.R2)).Buttons);
+    }
+
+    [Theory]
+    [InlineData(0, 100), InlineData(20, 100), InlineData(0, 40)]
+    public void A_trigger_that_acts_as_a_button_is_pressed_half_way_and_does_not_flutter(int zone, int full)
+    {
+        var profile = new InputProfile(Remap((PadButton.R2, XboxButton.B)) with { RightTriggerDeadZone = zone, TriggerFullPress = full });
+        uint held = 0;
+        bool Down(int raw) => profile.Map(new PadState { RightTrigger = (byte)raw }, ref held).Buttons == 0x2000;
+        int first = Enumerable.Range(0, 256).First(Down);
+        double half = (zone + full) / 2.0 * 2.55;
+        Assert.InRange(first, half - 2, half + 2);
+        for (int i = 0; i < 50; i++) Assert.True(Down(first - i % 3)); // a finger that isn't quite still
+        Assert.False(Down((int)(zone * 2.55)));
+        for (int raw = 0; raw < first; raw++) Assert.False(Down(raw));
+        Assert.Equal(0, profile.Map(new PadState { RightTrigger = 255 }).RightTrigger);
     }
 
     [Fact]
@@ -40,7 +86,7 @@ public class MappingTests
     [Fact]
     public void Xbox_button_bits_are_all_different()
     {
-        ushort[] bits = [.. Enum.GetValues<XboxButton>().Where(b => b != XboxButton.None).Select(XboxState.BitFor)];
+        ushort[] bits = [.. Enum.GetValues<XboxButton>().Where(b => b is not (XboxButton.None or XboxButton.LeftTrigger or XboxButton.RightTrigger)).Select(XboxState.BitFor)];
         Assert.All(bits, b => Assert.Equal(1, System.Numerics.BitOperations.PopCount(b)));
         Assert.Equal(bits.Length, bits.Distinct().Count());
         Assert.Equal(0, XboxState.BitFor(XboxButton.None));
@@ -133,15 +179,15 @@ public class MappingTests
     [Fact]
     public void Mapping_allocates_nothing()
     {
-        byte[] report = Reports.Make(Kind.Bluetooth, a: 0xF1, b: 0xFF, c: 7);
-        var profile = new InputProfile(new Settings { LeftStickDeadZone = 10, RightTriggerDeadZone = 5 });
+        byte[] report = Reports.Make(Kind.Bluetooth, r2: 255, a: 0xF1, b: 0xFF, c: 0xF7);
+        var profile = new InputProfile(Remap((PadButton.R2, XboxButton.A), (PadButton.BackLeft, XboxButton.LeftTrigger)) with { LeftStickDeadZone = 10, RightTriggerDeadZone = 5 });
         int sum = 0;
         for (int pass = 0; pass < 2; pass++) // the first pass lets the code compile
         {
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 10_000; i++)
             {
-                ReportParser.TryParse(report, PadModel.DualSense, true, out PadState s, out _);
+                ReportParser.TryParse(report, PadModel.DualSenseEdge, true, out PadState s, out _);
                 sum += profile.Map(s).Buttons;
             }
             if (pass == 1) Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());

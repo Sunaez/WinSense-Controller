@@ -7,6 +7,8 @@ namespace WinSense.App;
 /// <param name="edit">Makes a change. Never called while the rows are being filled.</param>
 sealed class Form<T>(StackPanel into, Action<Func<T, T>> edit)
 {
+    /// <summary>Where the next rows go.</summary>
+    public StackPanel Into { get; set; } = into;
     readonly List<Action<T>> fillers = [];
 
     public bool Filling { get; private set; }
@@ -31,14 +33,14 @@ sealed class Form<T>(StackPanel into, Action<Func<T, T>> edit)
     public TextBlock Section(string name, bool first = false)
     {
         TextBlock heading = Ui.Heading(name).Margin(0, first ? 0 : 28, 0, 8);
-        into.Children.Add(heading);
+        Into.Children.Add(heading);
         return heading;
     }
 
     public TextBlock Note(string text)
     {
         TextBlock note = Ui.Text(text, "Soft").Margin(0, 1, 0, 6);
-        into.Children.Add(note);
+        Into.Children.Add(note);
         return note;
     }
 
@@ -51,7 +53,7 @@ sealed class Form<T>(StackPanel into, Action<Func<T, T>> edit)
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ControlWidth) });
         row.Children.Add(text.Margin(0, 0, 12));
         row.Children.Add(control.At(0, 1));
-        into.Children.Add(row);
+        Into.Children.Add(row);
         return row;
     }
 
@@ -90,7 +92,7 @@ sealed class Form<T>(StackPanel into, Action<Func<T, T>> edit)
         var box = new CheckBox { Content = Ui.Text(label) }.Named(name ?? label).Margin(0, 5, 0, 5);
         box.Click += (_, _) => Edit(s => set(s, box.IsChecked == true));
         fillers.Add(s => box.IsChecked = get(s));
-        (inside ?? into).Children.Add(box);
+        (inside ?? Into).Children.Add(box);
         return box;
     }
 
