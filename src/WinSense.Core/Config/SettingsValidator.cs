@@ -9,7 +9,7 @@ namespace WinSense.Core.Config;
 /// </summary>
 public static class SettingsValidator
 {
-    public const int MaxDeadZone = 50, MinFullPress = 10, MaxIdleMinutes = 24 * 60, MaxGames = 50, MaxGameLength = 100;
+    public const int MaxDeadZone = 50, MinFullPress = 10, MaxIdleMinutes = 24 * 60, MaxGames = 50, MaxGameLength = 100, MaxNameLength = 30;
 
     public static Settings Clean(Settings s, List<string> problems)
     {
@@ -17,6 +17,7 @@ public static class SettingsValidator
         return clean with
         {
             Version = Settings.CurrentVersion,
+            Name = "", // a name belongs to one controller
             Controllers = CleanControllers(s, clean, problems),
             WarnGames = CleanGames(s.WarnGames, problems),
         };
@@ -25,6 +26,7 @@ public static class SettingsValidator
     // Stays what it is, so this also works for the controller settings inside Settings.
     static PadSettings CleanPad(PadSettings p, List<string> problems) => p with
     {
+        Name = CleanName(p.Name, problems),
         LeftStickDeadZone = Range(p.LeftStickDeadZone, 0, MaxDeadZone, 0, "left stick dead zone", problems),
         RightStickDeadZone = Range(p.RightStickDeadZone, 0, MaxDeadZone, 0, "right stick dead zone", problems),
         LeftTriggerDeadZone = Range(p.LeftTriggerDeadZone, 0, MaxDeadZone, 0, "left trigger dead zone", problems),
@@ -68,6 +70,14 @@ public static class SettingsValidator
         if (value >= min && value <= max) return value;
         problems.Add($"The {name} was outside {min} to {max}.");
         return fallback;
+    }
+
+    static string CleanName(string? name, List<string> problems)
+    {
+        string clean = name?.Trim() ?? "";
+        if (clean.Length <= MaxNameLength && !clean.Any(char.IsControl)) return clean;
+        problems.Add($"The name of a controller was longer than {MaxNameLength} characters or had something in it that can't be shown.");
+        return "";
     }
 
     static LightBar CleanLightBar(LightBar? bar, List<string> problems)

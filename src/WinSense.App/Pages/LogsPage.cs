@@ -87,20 +87,27 @@ sealed class LogsPage : UserControl, IPage
         grid.AppendChild(Cell("Time", 122, "Soft"));
         FrameworkElementFactory level = Cell("Level", 68, "Soft");
         var colour = new Style(typeof(TextBlock));
-        colour.Setters.Add(new Setter(TextBlock.ForegroundProperty, Ui.Brush("Soft")));
+        colour.Setters.Add(Painted("Soft"));
         foreach (var (name, brush) in new[] { ("Warning", "Attention"), ("Error", "Bad") })
-            colour.Triggers.Add(new DataTrigger { Binding = new Binding("Level"), Value = name, Setters = { new Setter(TextBlock.ForegroundProperty, Ui.Brush(brush)) } });
+            colour.Triggers.Add(new DataTrigger { Binding = new Binding("Level"), Value = name, Setters = { Painted(brush) } });
+        colour.Triggers.Add(Selected());
         level.SetValue(StyleProperty, colour);
         grid.AppendChild(level);
         grid.AppendChild(Cell("Message", null, "Ink"));
         return new DataTemplate { VisualTree = grid };
 
+        static Setter Painted(string brush) => new(TextBlock.ForegroundProperty, new DynamicResourceExtension(brush));
+        // A contrast theme only promises that one colour can be read on its colour for what is selected.
+        static DataTrigger Selected() => new()
+        {
+            Binding = new Binding("IsSelected") { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(ListBoxItem), 1) }, Value = true, Setters = { Painted("OnChosen") },
+        };
         static FrameworkElementFactory Cell(string path, double? width, string brush)
         {
             var cell = new FrameworkElementFactory(typeof(TextBlock));
             cell.SetBinding(TextBlock.TextProperty, new Binding(path) { Mode = BindingMode.OneWay });
             cell.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
-            if (path != "Level") cell.SetValue(TextBlock.ForegroundProperty, Ui.Brush(brush));
+            if (path != "Level") cell.SetValue(StyleProperty, new Style(typeof(TextBlock)) { Setters = { Painted(brush) }, Triggers = { Selected() } });
             if (width is { } w) cell.SetValue(WidthProperty, w);
             return cell;
         }

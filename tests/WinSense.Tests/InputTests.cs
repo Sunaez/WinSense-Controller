@@ -109,6 +109,47 @@ public class InputTests
     }
 
     [Theory]
+    [InlineData(0x10, PadButton.FnLeft), InlineData(0x20, PadButton.FnRight), InlineData(0x40, PadButton.BackLeft), InlineData(0x80, PadButton.BackRight)]
+    public void The_extra_buttons_of_an_edge_are_read_and_do_nothing_until_they_are_set(byte bit, PadButton button)
+    {
+        foreach (Kind kind in new[] { Kind.Usb, Kind.Bluetooth })
+        {
+            byte[] report = Reports.Make(kind, c: bit);
+            Assert.True(ReportParser.TryParse(report, PadModel.DualSenseEdge, Reports.IsBluetooth(kind), out PadState edge, out _));
+            Assert.Equal(1u << (int)button, edge.Buttons);
+            Assert.Equal(InputProfile.Standard.Map(new PadState { LeftX = 128, LeftY = 128, RightX = 128, RightY = 128 }), InputProfile.Standard.Map(edge));
+            Assert.Equal(0u, Reports.Parse(kind, report).Buttons); // a plain DualSense doesn't have them
+        }
+        // The basic report has a counter there.
+        Assert.True(ReportParser.TryParse(Reports.Make(Kind.BluetoothBasic, c: 0xFC), PadModel.DualSenseEdge, true, out PadState basic, out _));
+        Assert.Equal(0u, basic.Buttons);
+    }
+
+    [Fact]
+    public void An_edge_is_otherwise_read_like_a_dualsense()
+    {
+        var random = new Random(8);
+        for (int i = 0; i < 20_000; i++)
+        {
+            byte[] report = Reports.Make(Kind.Usb);
+            random.NextBytes(report.AsSpan(1));
+            report[10] &= 0x0F;
+            Assert.True(ReportParser.TryParse(report, PadModel.DualSenseEdge, false, out PadState edge, out Battery level));
+            Assert.Equal(Reports.Parse(Kind.Usb, report, out Battery other), edge);
+            Assert.Equal(other, level);
+        }
+    }
+
+    [Fact]
+    public void Every_button_is_on_the_right_kinds_of_controller()
+    {
+        PadButton[] Missing(PadModel m) => [.. Enum.GetValues<PadButton>().Where(b => !m.Has(b))];
+        Assert.Empty(Missing(PadModel.DualSenseEdge));
+        Assert.Equal([PadButton.FnLeft, PadButton.FnRight, PadButton.BackLeft, PadButton.BackRight], Missing(PadModel.DualSense));
+        Assert.Equal([PadButton.Mic, PadButton.TouchpadRight, PadButton.FnLeft, PadButton.FnRight, PadButton.BackLeft, PadButton.BackRight], Missing(PadModel.DualShock4));
+    }
+
+    [Theory]
     [InlineData(0x00, BatteryState.Discharging, 5)]
     [InlineData(0x07, BatteryState.Discharging, 75)]
     [InlineData(0x0A, BatteryState.Discharging, 100)]

@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using WinSense.Core.Config;
 using WinSense.Core.Input;
@@ -23,6 +24,9 @@ sealed class ControllersPage : UserControl, IPage
     readonly UniformGrid roster = new() { Rows = 1 };
     readonly Dictionary<int, Tile> tiles = [];
     readonly TextBlock title = Ui.Text("", size: 20), facts = Ui.Text("", "Soft"), warning = Ui.Text("", "Attention"), caption = Ui.Text("", "Soft");
+    readonly TextBox newName = new TextBox { MaxLength = SettingsValidator.MaxNameLength, Width = 240, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed }.Named("Name of this controller");
+    readonly WrapPanel titleRow = new();
+    readonly Button rename;
     readonly PadMap map = new();
     readonly DockPanel editor = new() { Visibility = Visibility.Collapsed };
     readonly TextBlock editorName = Ui.Text("");
@@ -45,7 +49,7 @@ sealed class ControllersPage : UserControl, IPage
         title.FontWeight = FontWeights.SemiBold;
 
         map.Describe = Describe;
-        map.Clicked += Choose;
+        map.Clicked += b => Choose(b);
         target.SelectionChanged += (_, _) =>
         {
             if (!filling && editing is { } b && target.SelectedItem is Choice<XboxButton> to) Edit(p => p.WithButton(b, to.Value));
@@ -56,6 +60,16 @@ sealed class ControllersPage : UserControl, IPage
             stepsAsked = !stepsAsked;
             Update();
         });
+        rename = Ui.Button("Rename", StartNaming);
+        rename.Style = (Style)Application.Current.Resources["Link"];
+        newName.LostKeyboardFocus += (_, _) => StopNaming(keep: true);
+        newName.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Enter or Key.Escape)) return;
+            StopNaming(keep: e.Key == Key.Enter);
+            rename.Focus();
+            e.Handled = true;
+        };
         MakeSteps();
         panel.Edited += Edit;
         panel.RumbleAsked += async () => Chosen is { } c ? await model.DoAsync(new Request { Type = RequestType.TestRumble, Controller = c.Id }) : null;
@@ -66,7 +80,11 @@ sealed class ControllersPage : UserControl, IPage
         add.VerticalAlignment = VerticalAlignment.Top;
         heading.Children.Add(add.Margin(12, 0));
         var names = new StackPanel();
-        names.Children.Add(title);
+        titleRow.Children.Add(title.Margin(0, 0, 10));
+        titleRow.Children.Add(rename);
+        rename.VerticalAlignment = VerticalAlignment.Center;
+        names.Children.Add(titleRow);
+        names.Children.Add(newName);
         names.Children.Add(facts.Margin(0, 2));
         heading.Children.Add(names);
         editorName.VerticalAlignment = VerticalAlignment.Center;
@@ -90,12 +108,11 @@ sealed class ControllersPage : UserControl, IPage
         halves.Children.Add(leftScroll);
         leftScroll.SizeChanged += (_, e) => left.Room = e.NewSize.Height - 40;
         SizeChanged += (_, _) => { foreach (Tile t in tiles.Values) t.View.Height = TileHeight; };
-        panel.Margin = new Thickness(24, 20, 20, 16);
-        halves.Children.Add(settings = new Border { Child = Scrolling(panel), BorderBrush = Ui.Brush("Line"), BorderThickness = new Thickness(1, 0, 0, 0) });
+        halves.Children.Add(settings = new Border { Child = panel, BorderThickness = new Thickness(1, 0, 0, 0) }.Box(null, "Line"));
         settings.At(0, 1);
 
         var all = new DockPanel();
-        var top = new Border { Child = roster, BorderBrush = Ui.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
+        Border top = new Border { Child = roster, BorderThickness = new Thickness(0, 0, 0, 1) }.Box(null, "Line");
         DockPanel.SetDock(top, Dock.Top);
         all.Children.Add(top);
         all.Children.Add(halves);
@@ -128,6 +145,7 @@ sealed class ControllersPage : UserControl, IPage
         if (!value)
         {
             stepsAsked = false;
+            StopNaming(keep: true);
             ShowInput([]);
         }
         Update();
@@ -143,8 +161,11 @@ sealed class ControllersPage : UserControl, IPage
         ShowRoster(all);
 
         bool numbered = all.Length > 1;
-        title.Text = c is not null ? StatusText.Name(c, all.Length) : model.Known ? "No controller connected" : "";
-        facts.Text = c is not null ? $"{StatusText.Connection(c)}, battery {StatusText.Battery(c).ToLowerInvariant()}, connected for {StatusText.Duration(c.ConnectedSeconds).ToLowerInvariant()}"
+        if (naming is not null && naming != c?.Key) StopNaming(keep: false); // it was disconnected
+        title.Text = c is not null ? StatusText.Name(c, all.Length, model.Settings) : model.Known ? "No controller connected" : "";
+        rename.Visibility = c?.Key is not null && model.Settings is not null ? Visibility.Visible : Visibility.Collapsed;
+        string kind = model.Settings?.NameOf(c?.Key) is null ? "" : c!.Model.Name() + ", "; // the title doesn't say it then
+        facts.Text = c is not null ? $"{kind}{StatusText.Connection(c)}, battery {StatusText.Battery(c).ToLowerInvariant()}, connected for {StatusText.Duration(c.ConnectedSeconds).ToLowerInvariant()}"
             : model.Status is null ? "" : "What you set here is for controllers that connect for the first time.";
         warning.Text = c is null ? "" : c.Shared && model.Settings is not { ShareController: true } ? "Another program has it open too, so games may see two controllers."
             : c.Key is null ? "It can't be told apart from other controllers, so it shares its settings with new ones." : "";
@@ -161,7 +182,7 @@ sealed class ControllersPage : UserControl, IPage
         map.Opacity = c is null ? 0.6 : 1;
         panel.ShowConnection(c);
         string? key = c?.Key ?? (c is null ? null : "?" + c.Id);
-        if (key != shownKey) Choose(null, open: false);
+        if (key != shownKey) Choose(null);
         ShowSettings(key != shownKey);
         shownKey = key;
         model.Watch(shown && all.Length > 0);
@@ -188,7 +209,7 @@ sealed class ControllersPage : UserControl, IPage
         {
             Tile t = tiles[c.Id];
             t.View.Model = c.Model;
-            t.Name.Text = StatusText.Name(c, 2);
+            t.Name.Text = StatusText.Name(c, 2, model.Settings);
             t.Detail.Text = c.Battery == BatteryState.Unknown ? StatusText.Connection(c) : $"{StatusText.Connection(c)}, {StatusText.Battery(c).ToLowerInvariant()}";
             t.Button.Named($"{t.Name.Text}, {t.Detail.Text}");
             t.Button.IsChecked = c.Id == chosen;
@@ -201,6 +222,7 @@ sealed class ControllersPage : UserControl, IPage
         TextBlock name = Ui.Text(""), detail = Ui.Text("", "Soft", 12);
         name.FontWeight = FontWeights.SemiBold;
         name.TextAlignment = detail.TextAlignment = TextAlignment.Center;
+        (name.TextWrapping, name.TextTrimming) = (TextWrapping.NoWrap, TextTrimming.CharacterEllipsis);
         var inside = new StackPanel();
         inside.Children.Add(view);
         inside.Children.Add(name.Margin(0, 8));
@@ -216,21 +238,41 @@ sealed class ControllersPage : UserControl, IPage
         return new Tile(button, view, name, detail);
     }
 
-    // --- What the buttons do ---
+    // --- What it is called ---
 
-    (string, string) Describe(PadButton? button, bool right)
+    string? naming; // the controller that is getting a name
+
+    void StartNaming()
     {
-        if (button is not { } b) return right ? ("R2", "Right trigger") : ("L2", "Left trigger");
-        XboxButton to = Current?.Buttons[b] ?? Standard[b];
-        return (PadNames.Of(b, map.View.Model), PadNames.Of(to));
+        if (Chosen?.Key is not { } key || model.Settings is not { } s) return;
+        newName.Text = s.NameOf(key) ?? "";
+        titleRow.Visibility = Visibility.Collapsed;
+        newName.Visibility = Visibility.Visible;
+        naming = key;
+        newName.Focus();
+        newName.SelectAll();
     }
 
-    void Choose(PadButton? button) => Choose(button, open: true);
+    void StopNaming(bool keep)
+    {
+        if (naming is not { } key) return;
+        naming = null;
+        newName.Visibility = Visibility.Collapsed;
+        titleRow.Visibility = Visibility.Visible;
+        string name = string.Concat(newName.Text.Where(c => !char.IsControl(c))).Trim();
+        if (!keep || name == (model.Settings?.NameOf(key) ?? "")) return;
+        model.Edit(s => s.With(key, p => p with { Name = name }));
+        Update();
+    }
 
-    void Choose(PadButton? button, bool open)
+    // --- What the buttons do ---
+
+    (string, string) Describe(PadButton b) => (PadNames.Of(b, map.View.Model), PadNames.Of(Current?.Buttons[b] ?? Standard[b]));
+
+    void Choose(PadButton? button)
     {
         editing = null;
-        if (button is null && open) panel.GoToTriggers();
+        if (button is PadButton.L2 or PadButton.R2) panel.GoToTriggers(); // where the rest about it is
         editor.Visibility = button is not null && Current is not null ? Visibility.Visible : Visibility.Collapsed;
         if (button is not { } b || Current is not { } p) return;
         string name = PadNames.Of(b, map.View.Model);
@@ -265,7 +307,7 @@ sealed class ControllersPage : UserControl, IPage
         settings.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
         if (Current is { } p)
         {
-            HashSet<PadButton> changed = [.. p.Buttons.Where(b => b.Value != Standard[b.Key]).Select(b => b.Key)];
+            HashSet<PadButton> changed = [.. p.Buttons.Where(b => b.Value != Standard[b.Key] && map.View.Model.Has(b.Key)).Select(b => b.Key)];
             if (!changed.SetEquals(map.View.Changed)) map.View.Changed = changed;
             resetButtons.Visibility = changed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             LightBar light = p.LightBar.Change ? p.LightBar
@@ -299,6 +341,9 @@ sealed class ControllersPage : UserControl, IPage
         ShowCaption(mine);
     }
 
+    /// <summary>A trigger moves a little when a finger only lies on it.</summary>
+    const int Resting = 30;
+
     // For pressing a button to find out what it does, without the mouse.
     void ShowCaption(LiveInput? input)
     {
@@ -307,15 +352,18 @@ sealed class ControllersPage : UserControl, IPage
             caption.Text = !model.Known ? "" : "Settings can't be changed while the background service isn't running.";
             return;
         }
-        uint pressed = (input ?? map.View.Input)?.Buttons ?? 0;
+        input ??= map.View.Input;
+        uint pressed = input?.Buttons ?? 0;
+        if (input is { LeftTrigger: > Resting }) pressed |= 1u << (int)PadButton.L2;
+        if (input is { RightTrigger: > Resting }) pressed |= 1u << (int)PadButton.R2;
         if (pressed == 0)
         {
-            caption.Text = "Point at a button to see what it does. Click it to change it.";
+            caption.Text = "Point at a button or trigger to see what it does. Click it to change it.";
             return;
         }
         caption.Text = string.Join(", ", Enum.GetValues<PadButton>().Where(b => (pressed & 1u << (int)b) != 0).Take(4).Select(b =>
         {
-            (string name, string does) = Describe(b, false);
+            (string name, string does) = Describe(b);
             return does == PadNames.Of(XboxButton.None) ? $"{name} does nothing" : $"{name} acts as {does}";
         }));
     }

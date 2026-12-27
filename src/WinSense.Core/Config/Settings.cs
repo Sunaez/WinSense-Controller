@@ -9,7 +9,7 @@ namespace WinSense.Core.Config;
 /// </summary>
 public sealed record Settings : PadSettings
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
     /// <summary>Keeps the settings well within the size of one message.</summary>
     public const int MaxControllers = 20;
 
@@ -43,6 +43,9 @@ public sealed record Settings : PadSettings
 
     /// <summary>Program file names, such as "game.exe". They are only compared with running programs, never opened or run.</summary>
     public string[] WarnGames { get; set; } = [];
+
+    /// <summary>The name the user gave a controller, or null.</summary>
+    public string? NameOf(string? key) => key is not null && Controllers.TryGetValue(key, out PadSettings? own) && own.Name.Length > 0 ? own.Name : null;
 
     /// <param name="key">The controller, or null for one that can't be told apart from others.</param>
     public PadSettings For(string? key) => key is not null && Controllers.TryGetValue(key, out PadSettings? own) ? own : this;

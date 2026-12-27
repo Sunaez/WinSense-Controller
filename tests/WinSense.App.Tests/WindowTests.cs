@@ -187,12 +187,19 @@ public class WindowTests
         });
     }
 
-    [Fact]
-    public Task Every_button_on_the_drawing_can_be_reached_with_the_arrow_keys() => Run(new FakeService(), w =>
+    static FakeService With(PadModel model)
+    {
+        var service = new FakeService();
+        service.Status = service.Status! with { Controllers = [FakeService.Pad(1) with { Model = model }] };
+        return service;
+    }
+
+    [Theory, InlineData(PadModel.DualSense, 20), InlineData(PadModel.DualSenseEdge, 24), InlineData(PadModel.DualShock4, 18)]
+    public Task Every_button_on_the_drawing_can_be_reached_with_the_arrow_keys(PadModel model, int count) => Run(With(model), w =>
     {
         w.Activate();
         Button[] spots = [.. All<Button>(All<PadMap>(w).Single())];
-        Assert.Equal(20, spots.Length);
+        Assert.Equal(count, spots.Length);
         var reached = new HashSet<Button> { spots[0] };
         var todo = new Queue<Button>(reached);
         while (todo.TryDequeue(out Button? now))
@@ -205,8 +212,7 @@ public class WindowTests
     [Fact]
     public async Task A_dualshock_4_has_no_mic_button_and_one_touchpad_button()
     {
-        var service = new FakeService();
-        service.Status = service.Status! with { Controllers = [FakeService.Pad(1) with { Model = PadModel.DualShock4 }] };
+        FakeService service = With(PadModel.DualShock4);
         await Run(service, async w =>
         {
             string[] names = [.. All<Button>(All<PadMap>(w).Single()).Select(b => AutomationProperties.GetName(b).Split(':')[0])];
@@ -218,6 +224,200 @@ public class WindowTests
             Picture(w, "controller-dualshock-4");
         });
     }
+
+    [Fact]
+    public async Task The_extra_buttons_of_an_edge_can_be_given_something_to_do()
+    {
+        FakeService service = With(PadModel.DualSenseEdge);
+        await Run(service, async w =>
+        {
+            PadMap map = All<PadMap>(w).Single();
+            foreach (string name in new[] { "Left Fn button", "Right Fn button", "Left back button", "Right back button" })
+                Assert.Equal(name + ": Nothing", AutomationProperties.GetName(Spot(w, name)));
+            Assert.DoesNotContain("Reset buttons", All<Button>(w).Select(b => b.Content));
+
+            Spot(w, "Left back button").Press();
+            await Settle();
+            Named<ComboBox>(w, "What Left back button does").SelectedItem = PadNames.Targets.First(t => t.Value == XboxButton.LeftTrigger);
+            Spot(w, "Right Fn button").Press();
+            await Settle();
+            ComboBox does = Named<ComboBox>(w, "What Right Fn button does");
+            does.SelectedItem = PadNames.Targets.First(t => t.Value == XboxButton.Menu);
+            does.IsDropDownOpen = false;
+            service.Send(Pressed(1, PadButton.BackLeft, PadButton.FnRight));
+            await Settle(700);
+            Assert.Contains("Left back button acts as Left trigger", Words(w));
+            Assert.Equal([PadButton.FnRight, PadButton.BackLeft], map.View.Changed.Order());
+            var b = service.Settings.For("0000000000000001").Buttons;
+            Assert.Equal((XboxButton.LeftTrigger, XboxButton.Menu, XboxButton.None), (b[PadButton.BackLeft], b[PadButton.FnRight], b[PadButton.BackRight]));
+            Picture(w, "controller-edge");
+
+            // The same settings on a controller without those buttons look like nothing was changed.
+            service.Status = service.Status! with { Controllers = [FakeService.Pad(1)] };
+            await Settle(1300);
+            Assert.Empty(map.View.Changed);
+            Assert.DoesNotContain("Reset buttons", All<Button>(w).Select(x => x.Content));
+        });
+    }
+
+    [Fact]
+    public async Task A_trigger_can_act_as_a_button()
+    {
+        var service = new FakeService();
+        await Run(service, async w =>
+        {
+            Assert.Equal("L2: Left trigger", AutomationProperties.GetName(Spot(w, "L2")));
+            Spot(w, "R2").Press();
+            await Settle();
+            Assert.Equal("Triggers", All<TabItem>(w).Single(t => t.IsSelected).Header); // the rest about it
+            Assert.DoesNotContain("half way", Words(w));
+            ComboBox does = Named<ComboBox>(w, "What R2 does");
+            Assert.Equal("Right trigger", does.SelectedItem.ToString());
+            does.SelectedItem = PadNames.Targets.First(t => t.Value == XboxButton.A);
+            does.IsDropDownOpen = false;
+            service.Send(Pressed(1)); // with R2 pulled
+            await Settle(700);
+            Assert.Contains("half way", Words(w));
+            Assert.Contains("R2 acts as A", Words(w));
+            Assert.Equal(XboxButton.A, service.Settings.For("0000000000000001").Buttons[PadButton.R2]);
+            Assert.Equal([PadButton.R2], All<PadMap>(w).Single().View.Changed);
+            Picture(w, "controller-trigger");
+        });
+    }
+
+    [Fact]
+    public async Task A_controller_can_have_a_name_and_keeps_it_after_a_reset()
+    {
+        const string first = "0000000000000001";
+        var service = new FakeService { Status = Make("four-controllers") };
+        await Run(service, async w =>
+        {
+            void Rename(string to, Key end)
+            {
+                ButtonNamed(w, "Rename").Press();
+                TextBox box = Named<TextBox>(w, "Name of this controller");
+                box.Text = to;
+                box.Type(end);
+                Assert.DoesNotContain(All<TextBox>(w), t => AutomationProperties.GetName(t).StartsWith("Name of"));
+            }
+            Assert.Contains("1: DualSense", Words(w));
+            Rename("  Couch ", Key.Enter);
+            Assert.Contains("1: Couch", Words(w));
+            Assert.Contains("DualSense, Bluetooth, battery 75%", Words(w));
+            Assert.Contains(All<RadioButton>(w), r => AutomationProperties.GetName(r) == "1: Couch, Bluetooth, 75%");
+            Rename("Something else", Key.Escape);
+            await Settle(700);
+            Assert.Equal(("Couch", "", 1), (service.Settings.NameOf(first), service.Settings.Name, service.Settings.Controllers.Count));
+            Picture(w, "controller-named");
+
+            Named<Slider>(w, "Left stick dead zone").Value = 9;
+            ButtonNamed(w, "Reset this controller").Press();
+            await Settle(700);
+            Assert.Equal(("Couch", 0), (service.Settings.NameOf(first), service.Settings.For(first).LeftStickDeadZone));
+            Assert.Equal("Undo the reset", All<Button>(w).Single(b => b.Content is "Undo the reset" or "Reset this controller").Content);
+
+            // Another one is clicked while typing: the name goes to the one it was meant for.
+            w.Activate();
+            ButtonNamed(w, "Rename").Press();
+            Named<TextBox>(w, "Name of this controller").Text = "Desk";
+            RadioButton second = All<RadioButton>(w).Where(r => r.GroupName == "Connected").ElementAt(1);
+            second.Focus();
+            second.IsChecked = true;
+            await Settle(700);
+            Assert.Equal(("Desk", null), (service.Settings.NameOf(first), service.Settings.NameOf("0000000000000002")));
+            Assert.Contains("2: DualSense Edge", Words(w));
+
+            All<RadioButton>(w).Where(r => r.GroupName == "Connected").First().IsChecked = true;
+            Rename("", Key.Enter);
+            await Settle(700);
+            Assert.Null(service.Settings.NameOf(first));
+            Assert.Contains("1: DualSense", Words(w));
+        });
+    }
+
+    [Fact]
+    public async Task Settings_can_be_exported_and_imported_and_an_import_undone()
+    {
+        const string first = "0000000000000001";
+        string folder = Directory.CreateTempSubdirectory("winsense-app").FullName, file = Path.Combine(folder, "settings.json");
+        var service = new FakeService();
+        service.Settings = (service.Settings with { WarnGames = ["fc26.exe"], NotifyLowBattery = true }).With(first, p => p with { Name = "Couch", RumbleStrength = 30 });
+        await Run(service, async w =>
+        {
+            w.Show(1);
+            await Settle();
+            var page = All<Pages.SettingsPage>(w).Single();
+            CheckBox low = Named<CheckBox>(w, "Tell me when a battery is low");
+            string Result() => All<LiveText>(page).Last().Text;
+            Assert.DoesNotContain("Undo the import", All<Button>(w).Select(b => b.Content));
+            page.Export(file);
+            Assert.Equal("Settings exported.", Result());
+
+            Assert.True(low.IsChecked);
+            service.Settings = new Settings { Enabled = false, LeftStickDeadZone = 5 };
+            service.Status = null; // the service is started again, with other settings
+            await Settle(1300);
+            service.Status = new StatusReport { State = ServiceState.Off, StartsWithWindows = true };
+            await Settle(1300);
+            Assert.False(low.IsChecked);
+
+            page.Import(file);
+            Assert.Equal("Settings imported.", Result());
+            Assert.True(low.IsChecked);
+            Assert.Contains("fc26.exe", Words(w));
+            await Settle(700);
+            Assert.Equal((false, 0, "Couch", 30), (service.Settings.Enabled, service.Settings.LeftStickDeadZone, service.Settings.NameOf(first), service.Settings.For(first).RumbleStrength));
+            All<ScrollViewer>(w).First(s => s.ScrollableHeight > 0).ScrollToEnd();
+            await Settle();
+            Picture(w, "settings-imported");
+            ButtonNamed(w, "Undo the import").Press();
+            Assert.False(low.IsChecked);
+            await Settle(700);
+            Assert.Equal((5, 0), (service.Settings.LeftStickDeadZone, service.Settings.Controllers.Count));
+            Assert.DoesNotContain("Undo the import", All<Button>(w).Select(b => b.Content));
+
+            // What isn't a settings file changes nothing.
+            File.WriteAllText(file, "{}");
+            page.Import(file);
+            Assert.Contains("isn't a file with settings", Result());
+            page.Import(Path.Combine(folder, "none.json"));
+            Assert.Equal("The file couldn't be read.", Result());
+            page.Export(Path.Combine(folder, "none", "settings.json"));
+            Assert.Contains("couldn't be saved there", Result());
+            await Settle(700);
+            Assert.Equal(5, service.Settings.LeftStickDeadZone);
+
+            // Another change makes it too late to undo.
+            File.WriteAllText(file, """{ "version": 2, "buttons": {}, "rumbleStrength": 900, "leftStickDeadZone": 7 }""");
+            page.Import(file);
+            Assert.Contains("One value in the file", Result());
+            Assert.Contains("Undo the import", All<Button>(w).Select(b => b.Content));
+            low.IsChecked = true;
+            low.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.DoesNotContain("Undo the import", All<Button>(w).Select(b => b.Content));
+        });
+        Directory.Delete(folder, true);
+    }
+
+    [Fact]
+    public Task The_parts_of_a_controllers_settings_are_tabs_for_the_keyboard_too() => Run(new FakeService(), async w =>
+    {
+        w.Activate();
+        TabItem[] tabs = [.. All<TabItem>(w)];
+        Assert.Equal(["Sticks", "Triggers", "Lights and rumble"], tabs.Select(t => t.Header));
+        Assert.True(tabs[0].IsSelected);
+        tabs[0].Focus();
+        foreach (int next in new[] { 1, 2 })
+        {
+            ((UIElement)Keyboard.FocusedElement).MoveFocus(new TraversalRequest(FocusNavigationDirection.Right));
+            Assert.True(tabs[next].IsSelected && tabs[next].IsKeyboardFocused);
+            await Settle();
+        }
+        Assert.All(tabs, t => Assert.Equal(System.Windows.Automation.Peers.AutomationControlType.TabItem,
+            System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(All<TabControl>(w).Single()).GetChildren().Single(p => p.GetName() == (string)t.Header).GetAutomationControlType()));
+        // The reset is for all of them, so it is always there.
+        Assert.Contains(All<Button>(w), b => b.Content is "Reset this controller");
+    });
 
     [Fact]
     public async Task Opening_the_window_changes_nothing_and_edits_are_saved_once()
@@ -232,11 +432,13 @@ public class WindowTests
             await Settle(700);
             Assert.DoesNotContain(service.Asked, r => r.Type == RequestType.SetSettings);
 
-            foreach (int v in new[] { 90, 80, 60 }) Named<Slider>(w, "Rumble strength").Value = v;
-            Named<ComboBox>(w, "Light bar colour").SelectedIndex = 3;
             Named<Slider>(w, "Left stick dead zone").Value = 12;
+            Open(w, "Triggers");
             Named<Slider>(w, "R2 dead zone").Value = 10;
             Named<Slider>(w, "Triggers count as fully pressed at").Value = 80;
+            Open(w, "Lights and rumble");
+            foreach (int v in new[] { 90, 80, 60 }) Named<Slider>(w, "Rumble strength").Value = v;
+            Named<ComboBox>(w, "Light bar colour").SelectedIndex = 3;
             await Settle(700);
             Assert.Single(service.Asked, r => r.Type == RequestType.SetSettings);
             PadSettings own = service.Settings.For("0000000000000001");
@@ -245,11 +447,7 @@ public class WindowTests
             Assert.Contains("Saved", Words(w));
             service.Send(Pressed(1, PadButton.R1));
             await Settle();
-            Picture(w, "controller-settings-1");
-            ScrollViewer scroll = All<ScrollViewer>(w).Last(s => s.ScrollableHeight > 0);
-            scroll.ScrollToEnd();
-            await Settle();
-            Picture(w, "controller-settings-2");
+            Picture(w, "controller-lights");
             ButtonNamed(w, "Test rumble").Press();
             await Settle();
             Assert.Contains(service.Asked, r => r is { Type: RequestType.TestRumble, Controller: 1 });
@@ -327,7 +525,8 @@ public class WindowTests
         var service = new FakeService { Refuse = "The change couldn't be saved." };
         await Run(service, async w =>
         {
-            Slider slider = All<Slider>(w).Single(s => AutomationProperties.GetName(s) == "Rumble strength");
+            Open(w, "Lights and rumble");
+            Slider slider = Named<Slider>(w, "Rumble strength");
             slider.Value = 40;
             await Settle(700);
             Assert.Equal(100, slider.Value);
@@ -368,12 +567,13 @@ public class WindowTests
         Directory.Delete(folder, true);
     }
 
-    [Theory, InlineData(0), InlineData(1), InlineData(2)]
-    public Task Everything_has_a_name_and_can_be_reached_with_the_tab_key(int page) => Run(new FakeService(), async w =>
+    [Theory, InlineData(0, "Sticks"), InlineData(0, "Triggers"), InlineData(0, "Lights and rumble"), InlineData(1, null), InlineData(2, null)]
+    public Task Everything_has_a_name_and_can_be_reached_with_the_tab_key(int page, string? tab) => Run(new FakeService(), async w =>
     {
         w.Show(page);
+        if (tab is not null) Open(w, tab);
         await Settle(200);
-        UIElement[] wanted = [.. All<Control>((DependencyObject)w.Content).Where(c => c is Button or CheckBox or ComboBox or Slider or TextBox && c.IsEnabled && c.Focusable)];
+        UIElement[] wanted = [.. All<Control>((DependencyObject)w.Content).Where(c => c is Button or CheckBox or ComboBox or Slider or TextBox or TabItem { IsSelected: true } && c.IsEnabled && c.Focusable)];
         Assert.All(wanted, c => Assert.False(string.IsNullOrEmpty(UIElementName(c)), $"{c} has no name."));
 
         var reached = new HashSet<object>();
@@ -395,16 +595,28 @@ public class WindowTests
 
     static string UIElementName(UIElement e) => AutomationProperties.GetName(e) is { Length: > 0 } n ? n : (e as ContentControl)?.Content as string ?? "";
 
-    [Theory, InlineData(800, 520), InlineData(1300, 850)]
-    public Task Nothing_is_cut_off_when_the_window_is_small_or_large(int width, int height) =>
-        Run(new FakeService { Status = Make("four-controllers") }, async w =>
+    // 800 x 440 is less than what a 1080p screen has room for at 200%.
+    [Theory, InlineData(800, 440), InlineData(800, 520), InlineData(1300, 850)]
+    public Task Nothing_is_cut_off_when_the_window_is_small_or_large(int width, int height)
+    {
+        var service = new FakeService { Status = Make("four-controllers") };
+        service.Settings = service.Settings.With("0000000000000001", p => (p with { Name = "The one with the longest name" }).WithButton(PadButton.L2, XboxButton.RightStick));
+        return Run(service, async w =>
         {
             (w.Width, w.Height) = (width, height);
-            for (int page = 0; page < 3; page++)
+            foreach (string part in new[] { "Sticks", "Triggers", "Lights and rumble", "1", "2" })
             {
+                bool settings = int.TryParse(part, out int page);
                 w.Show(page);
+                if (!settings)
+                {
+                    Open(w, part);
+                    double room = All<ScrollViewer>(All<TabControl>(w).Single()).First().ViewportHeight;
+                    Assert.True(room >= 100, $"Only {room} left for {part}.");
+                }
                 await Settle(150);
-                Picture(w, $"size-{width}-{page}", 1);
+                Assert.True(w.ActualWidth <= width + 1 && w.ActualHeight <= height + 1); // less when the screen is smaller
+                Picture(w, $"size-{width}x{height}-{part}", 1);
                 var outer = (FrameworkElement)w.Content;
                 foreach (TextBlock t in All<TextBlock>(outer))
                 {
@@ -417,6 +629,107 @@ public class WindowTests
                 }
             }
         });
+    }
+
+    [Fact]
+    public Task The_window_fits_on_the_screen() => Run(new FakeService(), w =>
+    {
+        Size room = SystemParameters.WorkArea.Size;
+        Assert.True(w.ActualWidth <= room.Width && w.ActualHeight <= room.Height, $"{w.ActualWidth} x {w.ActualHeight} is more than {room}.");
+        Assert.True(w.MinHeight <= 492 && w.MinWidth <= 960);
+        return Task.CompletedTask;
+    });
+
+    /// <summary>In a contrast theme, every text has the one colour that belongs to what is behind it.</summary>
+    [Fact]
+    public async Task A_contrast_theme_replaces_every_colour_and_goes_away_again()
+    {
+        string folder = SampleLog();
+        var service = new FakeService { Status = Make("four-controllers") };
+        service.Settings = service.Settings with { WarnGames = ["fc26.exe"] };
+        await Run(service, async w =>
+        {
+            static Color Pixel(FrameworkElement e, Point at)
+            {
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)e.ActualWidth, (int)e.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(e);
+                byte[] p = new byte[4];
+                bitmap.CopyPixels(new Int32Rect((int)at.X, (int)at.Y, 1, 1), p, 4, 0);
+                return Color.FromRgb(p[2], p[1], p[0]);
+            }
+            Color own = Colour(w.Background);
+            GamepadView drawing = All<PadMap>(w).Single().View;
+            Point body = new(200, 190);
+            Assert.Equal(Rgb(0x262B33), Pixel(drawing, body));
+            try
+            {
+                Look.Use(true);
+                await Settle(1300); // the colour of each controller comes with the next status
+                (Color back, Color text) = (SystemColors.WindowColor, SystemColors.WindowTextColor);
+                (Color chosen, Color onChosen) = (SystemColors.HighlightColor, SystemColors.HighlightTextColor);
+                Assert.Equal((back, chosen), (Colour(w.Background), Colour(w.FindResource("Accent"))));
+                Assert.Equal(back, Pixel(drawing, body));
+
+                foreach (string part in new[] { "Sticks", "Triggers", "Lights and rumble", "1", "2" })
+                {
+                    bool other = int.TryParse(part, out int page);
+                    w.Show(page);
+                    if (!other) Open(w, part);
+                    await Settle(300);
+                    if (page == 2) All<ListBox>(w).Single().SelectedIndex = 1;
+                    await Settle();
+                    foreach (TextBlock t in All<TextBlock>((DependencyObject)w.Content).Where(t => t.Text.Length > 0))
+                    {
+                        Color behind = back;
+                        for (DependencyObject? up = t; up is not null; up = VisualTreeHelper.GetParent(up))
+                        {
+                            if (up is not Border { Background: SolidColorBrush { Color.A: > 0 } fill }) continue;
+                            behind = fill.Color;
+                            break;
+                        }
+                        Color ink = Colour(t.Foreground);
+                        Assert.True(behind == back ? ink == text || ink == chosen || ink == SystemColors.GrayTextColor : behind == chosen && ink == onChosen, $"\"{t.Text}\" on {part} is {ink} on {behind}.");
+                    }
+                    Assert.All(All<Control>((DependencyObject)w.Content), c => Assert.Equal(1, c.Opacity));
+                    Picture(w, "contrast-" + part);
+                }
+            }
+            finally { Look.Use(false); }
+            w.Show(0);
+            await Settle(1300);
+            Assert.Equal((own, Rgb(0x262B33)), (Colour(w.Background), Pixel(drawing, body)));
+            Assert.Equal(Rgb(0x6EA8FE), Colour(w.FindResource("Accent")));
+        }, folder);
+        Directory.Delete(folder, true);
+    }
+
+    /// <summary>Listens the way a screen reader does.</summary>
+    [Fact]
+    public async Task A_screen_reader_is_told_when_a_message_appears()
+    {
+        Assert.SkipWhen(System.Runtime.InteropServices.NativeLibrary.TryGetExport(System.Runtime.InteropServices.NativeLibrary.Load("ntdll.dll"), "wine_get_version", out _),
+            "Wine has no screen reader support to listen with. Run it on Windows.");
+        await Run(new FakeService(), async w =>
+        {
+            nint handle = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+            var heard = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            AutomationEventHandler listen = (sender, _) =>
+            {
+                try { heard.Enqueue(((AutomationElement)sender).Current.Name); }
+                catch (ElementNotAvailableException) { }
+            };
+            await Task.Run(() => Automation.AddAutomationEventHandler(AutomationElementIdentifiers.LiveRegionChangedEvent, AutomationElement.FromHandle(handle), TreeScope.Subtree, listen));
+            try
+            {
+                w.Show(1);
+                await Settle(300);
+                ButtonNamed(w, "Add game").Press();
+                for (int i = 0; i < 50 && heard.IsEmpty; i++) await Settle(100);
+                Assert.Contains("Type the game's program name first.", heard);
+            }
+            finally { await Task.Run(Automation.RemoveAllEventHandlers); }
+        });
+    }
 
     [Fact]
     public Task Adding_a_controller_is_explained_and_the_steps_go_away_again() => Run(new FakeService(), async w =>
@@ -459,29 +772,38 @@ public class WindowTests
         {
             RadioButton[] tiles = [.. All<RadioButton>(w).Where(r => r.GroupName == "Connected")];
             GamepadView large = All<PadMap>(w).Single().View;
-            CheckBox turbo = All<CheckBox>(w).Single(c => AutomationProperties.GetName(c).StartsWith("Turbo"));
+            CheckBox flip = Named<CheckBox>(w, "Flip the left stick up and down");
+            flip.IsChecked = true;
             Color Box(CheckBox c) => Colour(All<Border>(c).First().Background);
+            void Light(int index)
+            {
+                Open(w, "Lights and rumble");
+                Named<ComboBox>(w, "Light bar colour").SelectedIndex = index;
+                Open(w, "Sticks");
+                flip.IsChecked = true;
+            }
             Assert.Equal([green, orange, Rgb(0x5FD3A0), pink], tiles.Select(t => Colour(t.Tag)));
-            Assert.Equal((green, green, green), (Colour(w.FindResource("Accent")), Colour(large.Colour), Box(turbo)));
+            Assert.Equal((green, green, green), (Colour(w.FindResource("Accent")), Colour(large.Colour), Box(flip)));
 
             tiles[1].IsChecked = true;
+            flip.IsChecked = true;
             service.Send(Pressed(1, PadButton.Cross), Pressed(2, PadButton.Cross, PadButton.R1));
             await Settle();
-            Assert.Equal((orange, orange, orange), (Colour(All<GamepadView>(tiles[1]).Single().Colour), Colour(large.Colour), Box(turbo)));
-            Assert.Equal((green, orange), (Colour(w.FindResource("Accent")), Colour(turbo.FindResource("Accent"))));
+            Assert.Equal((orange, orange, orange), (Colour(All<GamepadView>(tiles[1]).Single().Colour), Colour(large.Colour), Box(flip)));
+            Assert.Equal((green, orange), (Colour(w.FindResource("Accent")), Colour(flip.FindResource("Accent"))));
             w.Activate();
             Named<Slider>(w, "Left stick dead zone").Focus();
             await Settle();
             Picture(w, "colours-second");
 
             // Choosing another colour shows at once, everywhere it belongs.
-            Named<ComboBox>(w, "Light bar colour").SelectedIndex = 8; // purple, which is too dark for text as it is
+            Light(8); // purple, which is too dark for text as it is
             await Settle();
             Color purple = Colour(large.Colour);
-            Assert.Equal((purple, purple, green), (Box(turbo), Colour(tiles[1].Tag), Colour(w.FindResource("Accent"))));
+            Assert.Equal((purple, purple, green), (Box(flip), Colour(tiles[1].Tag), Colour(w.FindResource("Accent"))));
             Assert.NotEqual(orange, purple);
             tiles[0].IsChecked = true;
-            Named<ComboBox>(w, "Light bar colour").SelectedIndex = 1; // blue
+            Light(1); // blue
             await Settle();
             Color blue = Colour(large.Colour);
             Assert.Equal(blue, Colour(w.FindResource("Accent")));
@@ -519,7 +841,9 @@ public class WindowTests
             ComboBox left = Named<ComboBox>(w, "Left stick range"), right = Named<ComboBox>(w, "Right stick range");
             Assert.Equal(("Raw", "Raw"), (left.SelectedItem.ToString(), right.SelectedItem.ToString()));
             right.SelectedIndex = 1;
+            Open(w, "Lights and rumble");
             Named<ComboBox>(w, "Light bar colour").SelectedIndex = 3; // green
+            Open(w, "Triggers");
             await Settle(700);
             PadSettings own = service.Settings.For("0000000000000001");
             Assert.Equal((false, true), (own.LeftStickCircular, own.RightStickCircular));
@@ -527,10 +851,10 @@ public class WindowTests
             Assert.Equal([Rgb(0x00FF00), Rgb(Palette.Readable(0x0080FF)), Rgb(0xFF00FF), Rgb(0xFF8000)], All<Border>(steps).Select(b => Colour(b.Background)));
             service.Send(new LiveInput { Controller = 1, LeftX = 250, LeftY = 5, RightX = 250, RightY = 5 }); // both in the corner
             await Settle();
-            Picture(w, "controller-range");
-            All<ScrollViewer>(w).Last(s => s.ScrollableHeight > 0).ScrollToVerticalOffset(330);
-            await Settle();
             Picture(w, "controller-turbo");
+            Open(w, "Sticks");
+            await Settle();
+            Picture(w, "controller-range");
             ButtonNamed(w, "Reset this controller").Press();
             Assert.Equal("Raw", right.SelectedItem.ToString());
         });

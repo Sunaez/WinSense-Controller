@@ -9,6 +9,8 @@ enum TrayCommand { None, Turn, OffUntilRestart, Open, Logs, Quit }
 /// <summary>The icon in the notification area. Uses Windows directly, so nothing else has to be loaded for it.</summary>
 sealed class TrayIcon : IDisposable
 {
+    /// <summary>What Windows has room for.</summary>
+    internal const int MaxTip = 127;
     const int Message = 0x8001;
     const uint Add = 0, Modify = 1, Delete = 2, SetVersion = 4;
     const uint HasMessage = 1, HasIcon = 2, HasTip = 4, HasInfo = 0x10, ShowTip = 0x80;
@@ -70,7 +72,7 @@ sealed class TrayIcon : IDisposable
     Data Fill(uint flags) => new()
     {
         Size = Marshal.SizeOf<Data>(), Window = window.Handle, Id = 1, Flags = flags, CallbackMessage = Message, Icon = icon,
-        Tip = Cut(tip, 127), Info = "", InfoTitle = "",
+        Tip = Cut(tip, MaxTip), Info = "", InfoTitle = "",
     };
 
     static string Cut(string text, int length) => text.Length <= length ? text : text[..(length - 1)] + "…";

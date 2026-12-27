@@ -24,12 +24,21 @@ public enum PadButton
     /// <summary>DualSense only, like the right side. With a finger on both sides, both count.</summary>
     TouchpadLeft = 17,
     TouchpadRight = 18,
+    /// <summary>DualSense Edge only, like the next three: the small button below the left stick.</summary>
+    FnLeft = 19,
+    FnRight = 20,
+    /// <summary>The paddle or half dome at the back.</summary>
+    BackLeft = 21,
+    BackRight = 22,
+    /// <summary>The triggers are here to have a place in the layout. How far they are pulled is in <see cref="PadState.LeftTrigger"/>, and their bits are never set.</summary>
+    L2 = 23,
+    R2 = 24,
 }
 
 /// <summary>What the physical controller reported, before any mapping or dead zones.</summary>
 public struct PadState
 {
-    public const int ButtonCount = 19;
+    public const int ButtonCount = 25;
 
     /// <summary>One bit per <see cref="PadButton"/>.</summary>
     public uint Buttons;

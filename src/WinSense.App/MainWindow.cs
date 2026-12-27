@@ -30,10 +30,12 @@ sealed partial class MainWindow : Window
     {
         Title = "WinSenseController";
         Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/WinSense.App;component/app.ico"));
-        (Width, Height, MinWidth, MinHeight) = (980, 700, 800, 520);
+        // Large text and symbols in Windows leave less room: at 200%, a 1080p screen is 960 x 492.
+        Size room = SystemParameters.WorkArea.Size;
+        (Width, Height) = (Math.Min(980, room.Width), Math.Min(700, room.Height));
+        (MinWidth, MinHeight) = (Math.Min(800, room.Width), Math.Min(440, room.Height));
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Ui.Brush("Back");
-        Foreground = Ui.Brush("Ink");
+        this.Painted(BackgroundProperty, "Back").Painted(ForegroundProperty, "Ink");
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI Variable, Segoe UI");
         FontSize = 14;
         UseLayoutRounding = true;
@@ -49,7 +51,7 @@ sealed partial class MainWindow : Window
         top.Children.Add(status.Bar);
 
         var all = new DockPanel();
-        foreach (FrameworkElement e in new[] { new Border { Child = top, Background = Ui.Brush("Raised"), BorderBrush = Ui.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) }, status.Strip })
+        foreach (FrameworkElement e in new[] { new Border { Child = top, BorderThickness = new Thickness(0, 0, 0, 1) }.Box("Raised", "Line"), status.Strip })
         {
             DockPanel.SetDock(e, Dock.Top);
             all.Children.Add(e);
@@ -64,7 +66,11 @@ sealed partial class MainWindow : Window
         Show(0);
         IsVisibleChanged += (_, _) => Watch();
         StateChanged += (_, _) => Watch();
-        SourceInitialized += (_, _) => DarkTitleBar();
+        SourceInitialized += (_, _) =>
+        {
+            TitleBar();
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(OnMessage);
+        };
         Closing += (_, e) =>
         {
             if (!HideOnClose || Application.Current.Dispatcher.HasShutdownStarted || leaving) return;
@@ -91,6 +97,7 @@ sealed partial class MainWindow : Window
         if (first is not null) firstKey = first.Key;
         // Before it has connected, the only controller with settings of its own is most likely the one.
         else if (firstKey is null && s.Controllers.Count == 1) firstKey = s.Controllers.Keys.First();
+        if (barContrast != Look.Contrast is not null) TitleBar();
         Brush accent = Palette.Accent(1, s.For(firstKey));
         if (Resources["Accent"] != accent) Resources["Accent"] = accent;
     }
@@ -121,12 +128,23 @@ sealed partial class MainWindow : Window
         if (IsVisible) ((IPage)pages[index]).SetShown(true);
     }
 
-    void DarkTitleBar()
+    bool barContrast;
+
+    /// <summary>As dark as the bar below it, or as Windows wants it in a contrast theme.</summary>
+    void TitleBar()
     {
+        barContrast = Look.Contrast is not null;
         nint window = new WindowInteropHelper(this).Handle;
-        int dark = 1, colour = 0x241F1C; // the top bar, as BGR
+        int dark = barContrast ? 0 : 1, colour = barContrast ? -1 : 0x241F1C; // as BGR
         DwmSetWindowAttribute(window, 20, ref dark, 4);
         DwmSetWindowAttribute(window, 35, ref colour, 4);
+    }
+
+    static nint OnMessage(nint window, int message, nint w, nint l, ref bool handled)
+    {
+        const int colours = 0x15, theme = 0x31A;
+        if (message is colours or theme) Look.Later();
+        return 0;
     }
 
     [DllImport("dwmapi.dll")]

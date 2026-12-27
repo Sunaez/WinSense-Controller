@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace WinSense.App;
 
@@ -10,8 +12,18 @@ static class Ui
 {
     public static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
 
+    /// <summary>Gives something a brush of the theme, and the new one when the theme changes.</summary>
+    public static T Painted<T>(this T element, DependencyProperty property, string brush) where T : FrameworkElement
+    {
+        element.SetResourceReference(property, brush);
+        return element;
+    }
+
+    public static Border Box(this Border border, string? back, string line) =>
+        (back is null ? border : border.Painted(Border.BackgroundProperty, back)).Painted(Border.BorderBrushProperty, line);
+
     public static TextBlock Text(string text, string brush = "Ink", double size = 14) =>
-        new() { Text = text, Foreground = Brush(brush), FontSize = size, TextWrapping = TextWrapping.Wrap };
+        new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap }.Painted(TextBlock.ForegroundProperty, brush);
 
     public static TextBlock Heading(string text)
     {
@@ -32,7 +44,7 @@ static class Ui
     /// <summary>Text that a screen reader reads out when it changes.</summary>
     public static TextBlock Announced(string brush = "Soft")
     {
-        TextBlock t = Text("", brush);
+        var t = new LiveText { TextWrapping = TextWrapping.Wrap, FontSize = 14 }.Painted(TextBlock.ForegroundProperty, brush);
         AutomationProperties.SetLiveSetting(t, AutomationLiveSetting.Polite);
         return t;
     }
@@ -55,6 +67,33 @@ static class Ui
         element.Margin = new Thickness(left, top, right, bottom);
         return element;
     }
+}
+
+/// <summary>WPF only marks a text as one to read out. The screen reader has to be told about each change.</summary>
+sealed class LiveText : TextBlock
+{
+    static LiveText() => TextProperty.OverrideMetadata(typeof(LiveText), new FrameworkPropertyMetadata("", (element, _) => ((LiveText)element).Changed()));
+
+    void Changed()
+    {
+        // A little later, because the text often comes just before the part of the window it is in.
+        if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) Dispatcher.BeginInvoke(Announce, DispatcherPriority.Background);
+    }
+
+    void Announce()
+    {
+        if (Text.Length > 0 && IsVisible && AutomationProperties.GetLiveSetting(this) != AutomationLiveSetting.Off)
+            UIElementAutomationPeer.CreatePeerForElement(this)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+}
+
+/// <summary>Something that draws itself with the brushes of the theme, and again when they change.</summary>
+abstract class Drawn : FrameworkElement
+{
+    static readonly DependencyProperty InkProperty =
+        DependencyProperty.Register("Ink", typeof(Brush), typeof(Drawn), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    protected Drawn() => SetResourceReference(InkProperty, "Ink");
 }
 
 /// <summary>An entry in a drop-down list.</summary>

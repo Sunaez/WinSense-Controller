@@ -187,6 +187,31 @@ public sealed class ManagerTests : IDisposable
     }
 
     [Fact]
+    public void Back_buttons_and_triggers_do_what_was_chosen_for_that_controller_but_not_at_the_lock_screen()
+    {
+        manager.Apply(new Settings().With(PadKey.For(7)!, p => p.WithButton(PadButton.BackLeft, XboxButton.RightTrigger).WithButton(PadButton.R2, XboxButton.A)), false);
+        FakePad pad = source.Add(address: 7, model: PadModel.DualSenseEdge);
+        manager.Wake();
+        FakeXbox xbox = bus.Next();
+        XboxState Press(byte r2 = 0, byte c = 0)
+        {
+            pad.Send(Reports.Make(Kind.Usb, r2: r2, c: c));
+            return xbox.Next();
+        }
+        Press(c: 1); // PS, so that there is something to compare with
+        Assert.Equal(new XboxState { RightTrigger = 255 }, Press(c: 0x40) with { LeftX = 0, LeftY = 0, RightX = 0, RightY = 0 });
+        Assert.Equal(new XboxState { Buttons = 0x1000 }, Press(r2: 140) with { LeftX = 0, LeftY = 0, RightX = 0, RightY = 0 });
+        pad.Send(Reports.Make(Kind.Usb, r2: 120)); // not far enough back to let go
+        Assert.Equal(0, Press(r2: 60).Buttons);
+
+        // Whoever is at the lock screen may not know about any of this.
+        Assert.Equal(0x1000, Press(r2: 200, c: 0x40).Buttons);
+        manager.Locked = true;
+        XboxState locked = xbox.Next();
+        Assert.Equal((0, 200), (locked.Buttons, locked.RightTrigger));
+    }
+
+    [Fact]
     public void Before_anyone_has_told_us_otherwise_the_pc_counts_as_locked() =>
         Assert.True(new ControllerManager(new SessionServices(source, bus, log, _ => false), _ => null, new Settings(), false).Locked);
 

@@ -2,7 +2,8 @@ namespace WinSense.Core.Input;
 
 /// <summary>
 /// Reads the input reports a DualSense or DualShock 4 sends. For the DualSense, the offsets for sticks, triggers and
-/// buttons come from the prototype. Everything else comes from the layouts documented by the Linux hid-playstation driver.
+/// buttons come from the prototype. Everything else comes from the layouts documented by the Linux hid-playstation driver, and
+/// for the extra buttons of the Edge from SDL.
 /// </summary>
 public static class ReportParser
 {
@@ -57,6 +58,13 @@ public static class ReportParser
         if ((c & 0x02) != 0) pressed |= ds4 || basic ? 1u << (int)PadButton.Touchpad : TouchpadSide(report, sticks + 32);
         // In the basic report and on a DualShock 4 the rest of this byte is a counter, not buttons.
         if (!ds4 && !basic) pressed |= Bit(c, 0x04, PadButton.Mic);
+        if (model == PadModel.DualSenseEdge && !basic)
+        {
+            pressed |= Bit(c, 0x10, PadButton.FnLeft);
+            pressed |= Bit(c, 0x20, PadButton.FnRight);
+            pressed |= Bit(c, 0x40, PadButton.BackLeft);
+            pressed |= Bit(c, 0x80, PadButton.BackRight);
+        }
         state.Buttons = pressed;
 
         if (report.Length > batteryAt) battery = ds4 ? Battery.FromDualShock4(report[batteryAt]) : Battery.FromDualSense(report[batteryAt]);

@@ -6,8 +6,6 @@ namespace WinSense.Core.Config;
 /// <summary>Reads and writes the settings file. Loading never fails: at worst it returns the defaults and says why.</summary>
 public sealed class SettingsStore(string folder)
 {
-    const int MaxFileSize = 256 * 1024;
-
     public string FilePath { get; } = Path.Combine(folder, "settings.json");
 
     /// <param name="problems">Plain English notes for the log. Empty when all is well or there is no file yet.</param>
@@ -18,11 +16,9 @@ public sealed class SettingsStore(string folder)
         {
             var file = new FileInfo(FilePath);
             if (!file.Exists) return new Settings();
-            if (file.Length > MaxFileSize) throw new InvalidDataException("the file is far too large");
+            if (file.Length > SettingsFile.MaxSize) throw new InvalidDataException("the file is far too large");
 
-            ReadOnlySpan<byte> json = File.ReadAllBytes(FilePath);
-            if (json.StartsWith("\uFEFF"u8)) json = json[3..]; // some Windows editors add this mark
-            Settings? read = JsonSerializer.Deserialize(json, CoreJson.Default.Settings);
+            Settings? read = JsonSerializer.Deserialize(SettingsFile.WithoutMark(File.ReadAllBytes(FilePath)), CoreJson.Default.Settings);
             if (read is null) throw new InvalidDataException("the file is empty");
             return SettingsValidator.Clean(read, problems);
         }

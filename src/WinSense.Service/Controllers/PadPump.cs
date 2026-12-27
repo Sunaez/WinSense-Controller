@@ -58,6 +58,7 @@ sealed class PadPump : IDisposable
     // Only touched by the pump thread.
     PadState raw;
     XboxState last;
+    uint triggersHeld;
     IdleTracker idle;
     bool haveInput, sent;
     int submitFailures, writeFailures, sequence;
@@ -226,13 +227,13 @@ sealed class PadPump : IDisposable
             long time = Steady;
             PadState state = raw;
             turbo.Before(ref state, time);
-            now = use.Profile.Map(state);
-            turbo.After(ref now, time);
+            turbo.Repeat(ref state, use.Profile, time);
+            now = use.Profile.Map(state, ref triggersHeld);
         }
         else
         {
             turbo.Reset();
-            now = use.Profile.Map(raw);
+            now = use.Profile.Map(raw, ref triggersHeld);
         }
         if (sent && now == last) return;
         if (xbox.Submit(now))

@@ -101,16 +101,17 @@ public sealed class Turbo
         if (side.Hidden) trigger = 0;
     }
 
-    /// <summary>After mapping: lets go of a held trigger and pulls it again at the chosen speed.</summary>
-    public void After(ref XboxState x, long now)
+    /// <summary>Also before mapping, so it works whatever the trigger acts as: lets go of a held one and pulls it again at the chosen speed.</summary>
+    public void Repeat(ref PadState s, InputProfile profile, long now)
     {
-        Fire(ref left, ref x.LeftTrigger, now);
-        Fire(ref right, ref x.RightTrigger, now);
+        Fire(ref left, ref s.LeftTrigger, profile.Pull(s, right: false), now);
+        Fire(ref right, ref s.RightTrigger, profile.Pull(s, right: true), now);
     }
 
-    static void Fire(ref Side side, ref byte trigger, long now)
+    /// <param name="pull">What is left of it after the dead zone.</param>
+    static void Fire(ref Side side, ref byte trigger, byte pull, long now)
     {
-        if (side.Step == 0 || trigger <= InUse)
+        if (side.Step == 0 || pull <= InUse)
         {
             side.Firing = false;
             return;

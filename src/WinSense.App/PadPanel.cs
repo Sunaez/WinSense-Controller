@@ -12,7 +12,7 @@ using WinSense.Core.Output;
 namespace WinSense.App;
 
 /// <summary>The settings of one controller, next to what its sticks and triggers are doing.</summary>
-sealed class PadPanel : StackPanel
+sealed class PadPanel : DockPanel
 {
     static readonly (string Name, uint Rgb)[] Colours =
     [
@@ -22,13 +22,14 @@ sealed class PadPanel : StackPanel
     static readonly Choice<bool>[] Ranges = [new("Raw", false), new("Circular", true)];
     static readonly int[] IdleTimes = [0, 5, 10, 15, 30, 60];
 
+    readonly TabControl tabs = new();
     readonly Form<PadSettings> form;
     readonly StickScope[] sticks = [new(), new()];
     readonly TriggerScope[] triggers = [new(), new()];
     readonly UniformGrid turboSteps = new() { Rows = 1 };
     readonly Border[] turboColours = new Border[4];
     readonly Button rumble, reset;
-    readonly TextBlock rumbleResult = Ui.Announced("Attention"), triggerHeading;
+    readonly TextBlock rumbleResult = Ui.Announced("Attention");
     PadSettings? before; // what the last reset took away, until something else is changed
     PadSettings? now;
 
@@ -38,13 +39,13 @@ sealed class PadPanel : StackPanel
 
     public PadPanel()
     {
-        form = new Form<PadSettings>(this, change =>
+        StackPanel first = Tab("Sticks");
+        form = new Form<PadSettings>(first, change =>
         {
             before = null;
             Edited?.Invoke(change);
         }) { ControlWidth = 190 };
 
-        form.Section("Sticks", first: true);
         Grid pair = Pair();
         StackPanel left = Column(pair, 0), right = Column(pair, 1);
         left.Children.Add(Ui.Text("Left"));
@@ -63,7 +64,7 @@ sealed class PadPanel : StackPanel
         form.Check("Swap the left and right sticks", p => p.SwapSticks, (p, v) => p with { SwapSticks = v });
         form.Note("Raw sends exactly what the stick reports, which reaches further into the corners. Circular reaches equally far in every direction.");
 
-        triggerHeading = form.Section("Triggers");
+        form.Into = Tab("Triggers");
         pair = Pair();
         (left, right) = (Column(pair, 0), Column(pair, 1));
         left.Children.Add(Ui.Text("L2"));
@@ -74,11 +75,13 @@ sealed class PadPanel : StackPanel
         right.Children.Add(Ui.Text("Dead zone", "Soft"));
         left.Children.Add(form.Slider("L2 dead zone", p => p.LeftTriggerDeadZone, (p, v) => p with { LeftTriggerDeadZone = v }, SettingsValidator.MaxDeadZone, shown: v => triggers[0].DeadZone = v));
         right.Children.Add(form.Slider("R2 dead zone", p => p.RightTriggerDeadZone, (p, v) => p with { RightTriggerDeadZone = v }, SettingsValidator.MaxDeadZone, shown: v => triggers[1].DeadZone = v));
-        Children.Add(Ui.Text("Counts as fully pressed at", "Soft").Margin(0, 8));
-        Children.Add(form.Slider("Triggers count as fully pressed at", p => p.TriggerFullPress, (p, v) => p with { TriggerFullPress = v }, 100, SettingsValidator.MinFullPress,
+        form.Into.Children.Add(Ui.Text("Counts as fully pressed at", "Soft").Margin(0, 8));
+        form.Into.Children.Add(form.Slider("Triggers count as fully pressed at", p => p.TriggerFullPress, (p, v) => p with { TriggerFullPress = v }, 100, SettingsValidator.MinFullPress,
             v => triggers[0].Full = triggers[1].Full = v));
+        TextBlock half = form.Note("A trigger that acts as a button is pressed from half way to this point.");
+        form.OnFill(p => half.Visibility = Gradual(p.Buttons[PadButton.L2]) && Gradual(p.Buttons[PadButton.R2]) ? Visibility.Collapsed : Visibility.Visible);
         form.Check("Turbo: hold PS and pull L2 or R2", p => p.Turbo, (p, v) => p with { Turbo = v }).Margin(0, 10, 0, 5);
-        Children.Add(turboSteps.Margin(0, 4, 0, 6));
+        form.Into.Children.Add(turboSteps.Margin(0, 4, 0, 6));
         for (int step = 0; step < 4; step++)
         {
             var bar = turboColours[step] = new Border { Height = 6, CornerRadius = new CornerRadius(3) };
@@ -91,6 +94,10 @@ sealed class PadPanel : StackPanel
         form.OnFill(p => turboSteps.Visibility = p.Turbo ? Visibility.Visible : Visibility.Collapsed);
         form.Note("Each pull goes one step on. The light bar flashes in that step's colour when you choose it and while you use it. PS then acts when you let go of it.");
 
+        form.Into = Tab("Lights and rumble");
+        form.Section("Light bar", first: true);
+        LightBarRows();
+
         form.Section("Rumble");
         form.Line("Strength", form.Slider("Rumble strength", p => p.RumbleStrength, (p, v) => p with { RumbleStrength = v }, 100));
         rumble = Ui.Button("Test rumble", async () =>
@@ -100,11 +107,8 @@ sealed class PadPanel : StackPanel
             rumbleResult.Text = await ask() ?? "";
             rumble.IsEnabled = true;
         });
-        Children.Add(rumble.Margin(0, 6));
-        Children.Add(rumbleResult.Margin(0, 4));
-
-        form.Section("Light bar");
-        LightBarRows();
+        form.Into.Children.Add(rumble.Margin(0, 6));
+        form.Into.Children.Add(rumbleResult.Margin(0, 4));
 
         form.Section("Battery");
         form.List("Turn off when unused", p => p.BluetoothIdleMinutes, (p, v) => p with { BluetoothIdleMinutes = v },
@@ -118,14 +122,26 @@ sealed class PadPanel : StackPanel
             before = back is null ? old : null;
             NameReset();
         });
-        Children.Add(reset.Margin(0, 28, 0, 8));
+        Border footer = new Border { Child = reset, Padding = new Thickness(24, 12, 20, 12), BorderThickness = new Thickness(0, 1, 0, 0) }.Box(null, "Line");
+        SetDock(footer, Dock.Bottom);
+        Children.Add(footer);
+        Children.Add(tabs);
+
+        static bool Gradual(XboxButton b) => b is XboxButton.LeftTrigger or XboxButton.RightTrigger;
+    }
+
+    StackPanel Tab(string name)
+    {
+        var rows = new StackPanel { Margin = new Thickness(24, 10, 20, 16) };
+        tabs.Items.Add(new TabItem { Header = name, Content = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false } }.Named(name));
+        return rows;
     }
 
     Grid Pair()
     {
         var pair = new Grid();
         foreach (double width in new[] { 1.0, 0, 1 }) pair.ColumnDefinitions.Add(new ColumnDefinition { Width = width == 0 ? new GridLength(24) : new GridLength(1, GridUnitType.Star) });
-        Children.Add(pair);
+        form.Into.Children.Add(pair);
         return pair;
     }
 
@@ -163,7 +179,7 @@ sealed class PadPanel : StackPanel
     static bool IsStandard(PadSettings p)
     {
         PadSettings plain = p.Plain(), standard = new();
-        return plain.Buttons.Count == standard.Buttons.Count && plain.Buttons.All(b => standard.Buttons[b.Key] == b.Value) && plain with { Buttons = standard.Buttons } == standard;
+        return plain.Buttons.Count == standard.Buttons.Count && plain.Buttons.All(b => standard.Buttons[b.Key] == b.Value) && plain with { Buttons = standard.Buttons, Name = "" } == standard;
     }
 
     public void ShowConnection(ControllerStatus? c) => rumble.IsEnabled = c is { RumbleAvailable: true };
@@ -176,7 +192,7 @@ sealed class PadPanel : StackPanel
         triggers[1].Show(input?.RightTrigger ?? 0);
     }
 
-    public void GoToTriggers() => triggers[0].BringIntoView();
+    public void GoToTriggers() => tabs.SelectedIndex = 1;
 
     void LightBarRows()
     {
@@ -184,7 +200,7 @@ sealed class PadPanel : StackPanel
         form.Line("Colour", box);
 
         var hex = new TextBox { Width = 92, MaxLength = 7, HorizontalAlignment = HorizontalAlignment.Left }.Named("Light bar colour code");
-        var sample = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(4), BorderBrush = Ui.Brush("Edge"), BorderThickness = new Thickness(1) };
+        Border sample = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) }.Box(null, "Edge");
         var code = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         code.Children.Add(sample);
         code.Children.Add(hex.Margin(8, 0));

@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using Microsoft.Win32;
 using WinSense.Core.Config;
 
 namespace WinSense.App.Pages;
@@ -45,6 +46,10 @@ sealed class SettingsPage : UserControl, IPage
         form.Note("Some games don't allow virtual controllers. You get a warning if one of these starts while this is on.");
         Games();
 
+        form.Section("Back up your settings");
+        form.Note("Saves everything on this page and for every controller in a file, for example to use it on another PC. Your controllers' names and the games above are in it too.");
+        Backup();
+
         var all = new StackPanel { Margin = new Thickness(24, 20, 24, 24), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left };
         all.Children.Add(stopped);
         all.Children.Add(rows);
@@ -70,6 +75,97 @@ sealed class SettingsPage : UserControl, IPage
     {
         rows.Visibility = model.Settings is null ? Visibility.Collapsed : Visibility.Visible;
         stopped.Visibility = model.Known && model.Settings is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // --- Backup ---
+
+    readonly TextBlock backupResult = Ui.Announced();
+    readonly Button undo = Ui.Button("Undo the import", () => { });
+    Settings? before; // what the last import replaced, until something else is changed
+    bool replacing;
+
+    void Backup()
+    {
+        var buttons = new WrapPanel();
+        buttons.Children.Add(Ui.Button("Export settings", ChooseExport).Margin(0, 4, 8, 4));
+        buttons.Children.Add(Ui.Button("Import settings", ChooseImport).Margin(0, 4, 8, 4));
+        buttons.Children.Add(undo.Margin(0, 4, 0, 4));
+        undo.Click += (_, _) =>
+        {
+            if (before is not { } old) return;
+            Replace(old);
+            Tell("Your settings are as they were before the import.");
+        };
+        rows.Children.Add(buttons);
+        rows.Children.Add(backupResult.Margin(0, 6));
+        Tell("");
+        model.SettingsEdited += () => { if (!replacing) Tell(""); };
+        model.SettingsSaved += why => { if (why is not null) Tell(""); }; // the top of the window says so
+    }
+
+    void Tell(string text, Settings? old = null)
+    {
+        before = old;
+        undo.Visibility = old is null ? Visibility.Collapsed : Visibility.Visible;
+        backupResult.Text = text;
+    }
+
+    void Replace(Settings settings)
+    {
+        replacing = true;
+        model.Replace(settings);
+        replacing = false;
+    }
+
+    const string FileType = "WinSenseController settings|*.json";
+
+    void ChooseExport()
+    {
+        var dialog = new SaveFileDialog { FileName = $"WinSenseController settings {DateTime.Now:yyyy-MM-dd}.json", Filter = FileType, DefaultExt = ".json" };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true) Export(dialog.FileName);
+    }
+
+    void ChooseImport()
+    {
+        var dialog = new OpenFileDialog { Filter = FileType + "|All files|*.*" };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true) Import(dialog.FileName);
+    }
+
+    internal void Export(string path)
+    {
+        if (model.Settings is not { } s) return;
+        try
+        {
+            File.WriteAllBytes(path, SettingsFile.Write(s));
+            Tell("Settings exported.");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Tell("The settings couldn't be saved there. Choose another folder."); }
+    }
+
+    internal void Import(string path)
+    {
+        if (model.Settings is not { } old) return;
+        try
+        {
+            if (new FileInfo(path).Length > SettingsFile.MaxSize)
+            {
+                Tell("The file is far too large to be one with settings.");
+                return;
+            }
+            if (SettingsFile.Read(File.ReadAllBytes(path), out List<string> problems) is not { } read)
+            {
+                Tell(problems[0]);
+                return;
+            }
+            Replace(read with { Enabled = old.Enabled });
+            Tell(problems.Count switch
+            {
+                0 => "Settings imported.",
+                1 => "Settings imported. One value in the file couldn't be used, so that one is back to normal.",
+                int n => $"Settings imported. {n} values in the file couldn't be used, so those are back to normal.",
+            }, old);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Tell("The file couldn't be read."); }
     }
 
     // --- Games ---
