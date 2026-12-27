@@ -29,6 +29,9 @@ static class Look
     /// <summary>What stands out in the contrast theme, or null when none is on.</summary>
     public static Brush? Contrast { get; private set; }
 
+    /// <summary>The colours were replaced. Only needed for what doesn't get them by name.</summary>
+    public static event Action? Changed;
+
     /// <summary>Uses the right colours from now on, also when the user turns a contrast theme on or off.</summary>
     public static void Follow()
     {
@@ -50,6 +53,7 @@ static class Look
             if (Contrast is null) return;
             Contrast = null;
             foreach (var (key, value) in own) all[key] = value;
+            Changed?.Invoke();
             return;
         }
         var brushes = Contrasting.ToDictionary(c => c.Key, c => Brush(GetSysColor(c.Colour)));
@@ -57,6 +61,7 @@ static class Look
         Contrast = brushes["Accent"];
         foreach (var (key, brush) in brushes) all[key] = brush;
         all[Disabled] = 1.0; // faded text would no longer have the contrast
+        Changed?.Invoke();
     }
 
     static SolidColorBrush Brush(uint bgr)

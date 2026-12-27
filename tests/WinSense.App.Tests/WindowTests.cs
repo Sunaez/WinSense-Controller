@@ -663,8 +663,10 @@ public class WindowTests
             Assert.Equal(Rgb(0x262B33), Pixel(drawing, body));
             try
             {
+                Assert.True(w.DarkBar);
                 Look.Use(true);
-                await Settle(1300); // the colour of each controller comes with the next status
+                Assert.False(w.DarkBar);
+                await Settle(); // at once, not with the next status a second later
                 (Color back, Color text) = (SystemColors.WindowColor, SystemColors.WindowTextColor);
                 (Color chosen, Color onChosen) = (SystemColors.HighlightColor, SystemColors.HighlightTextColor);
                 Assert.Equal((back, chosen), (Colour(w.Background), Colour(w.FindResource("Accent"))));
@@ -695,8 +697,9 @@ public class WindowTests
                 }
             }
             finally { Look.Use(false); }
+            Assert.True(w.DarkBar);
             w.Show(0);
-            await Settle(1300);
+            await Settle();
             Assert.Equal((own, Rgb(0x262B33)), (Colour(w.Background), Pixel(drawing, body)));
             Assert.Equal(Rgb(0x6EA8FE), Colour(w.FindResource("Accent")));
         }, folder);

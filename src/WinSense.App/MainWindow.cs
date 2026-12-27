@@ -62,6 +62,7 @@ sealed partial class MainWindow : Window
         model.StatusChanged += () => ShowAccent(model);
         model.SettingsLoaded += () => ShowAccent(model);
         model.SettingsEdited += () => ShowAccent(model);
+        Look.Changed += Repaint;
 
         Show(0);
         IsVisibleChanged += (_, _) => Watch();
@@ -77,7 +78,17 @@ sealed partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         };
-        Closed += (_, _) => model.SetVisible(false);
+        Closed += (_, _) =>
+        {
+            Look.Changed -= Repaint;
+            model.SetVisible(false);
+        };
+
+        void Repaint()
+        {
+            TitleBar();
+            _ = model.RefreshAsync(); // every controller gets its colour together with its status
+        }
 
         void Watch()
         {
@@ -92,7 +103,6 @@ sealed partial class MainWindow : Window
     /// <summary>The whole window has the colour of controller 1, and keeps it while that one is disconnected.</summary>
     void ShowAccent(AppModel model)
     {
-        if (barContrast != Look.Contrast is not null) TitleBar();
         if (model.Settings is not { } s) return;
         ControllerStatus? first = model.Status?.Controllers.FirstOrDefault(c => c.Id == 1);
         if (first is not null) firstKey = first.Key;
@@ -128,14 +138,15 @@ sealed partial class MainWindow : Window
         if (IsVisible) ((IPage)pages[index]).SetShown(true);
     }
 
-    bool barContrast;
+    /// <summary>What Windows was last told about the title bar.</summary>
+    internal bool DarkBar { get; private set; }
 
     /// <summary>As dark as the bar below it, or as Windows wants it in a contrast theme.</summary>
     void TitleBar()
     {
-        barContrast = Look.Contrast is not null;
+        DarkBar = Look.Contrast is null;
         nint window = new WindowInteropHelper(this).Handle;
-        int dark = barContrast ? 0 : 1, colour = barContrast ? -1 : 0x241F1C; // as BGR
+        int dark = DarkBar ? 1 : 0, colour = DarkBar ? 0x241F1C : -1; // as BGR
         DwmSetWindowAttribute(window, 20, ref dark, 4);
         DwmSetWindowAttribute(window, 35, ref colour, 4);
     }
