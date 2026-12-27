@@ -92,12 +92,12 @@ sealed partial class MainWindow : Window
     /// <summary>The whole window has the colour of controller 1, and keeps it while that one is disconnected.</summary>
     void ShowAccent(AppModel model)
     {
+        if (barContrast != Look.Contrast is not null) TitleBar();
         if (model.Settings is not { } s) return;
         ControllerStatus? first = model.Status?.Controllers.FirstOrDefault(c => c.Id == 1);
         if (first is not null) firstKey = first.Key;
         // Before it has connected, the only controller with settings of its own is most likely the one.
         else if (firstKey is null && s.Controllers.Count == 1) firstKey = s.Controllers.Keys.First();
-        if (barContrast != Look.Contrast is not null) TitleBar();
         Brush accent = Palette.Accent(1, s.For(firstKey));
         if (Resources["Accent"] != accent) Resources["Accent"] = accent;
     }
