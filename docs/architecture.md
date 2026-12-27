@@ -56,7 +56,7 @@ ViGEmBus is no longer developed, so it is behind `IVirtualController` and can be
 
 Small JSON messages with a length in front, at most 64 KB (`Protocol`, `Messages`). Only people signed in at this PC can open it, and only the service can create it.
 
-- The service treats every message as untrusted: an unknown field, value or version is refused. **Never accept a path, a command or a program name to run.**
+- The service treats every message as untrusted: an unknown type, a value out of range or another version is refused, and fields it doesn't know are ignored. **Never accept a path, a command or a program name to run.**
 - Raise `Protocol.Version` when messages or settings change. The setup file always replaces both sides together.
 - A slow or stuck app is disconnected. It can't hold up a controller.
 - Two things need an administrator: starting the service and repairing the driver. The app starts `WinSense.Service.exe` with one of two fixed arguments and a UAC prompt for them.
@@ -75,7 +75,7 @@ Small JSON messages with a length in front, at most 64 KB (`Protocol`, `Messages
 2. Go through the list below on a real PC, and update "What has been tested" in the README.
 3. Push a tag, such as `v0.8.0`. GitHub Actions runs all tests on Windows, builds the setup file, and publishes it with its checksum.
 
-`git push origin v0.8.0` only works once: a published version is never changed, so a mistake gets a new number.
+Tag the commit on `main` after merging: `git tag v0.8.0`, then `git push origin v0.8.0`. A published version is never changed, so a mistake gets a new number.
 
 ### What only a real PC and controller can show
 
